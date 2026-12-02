@@ -31,6 +31,22 @@ const STOP_WORDS = new Set([
   'us',
 ]);
 
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Tests whether `keyword` appears in `normalizedText` respecting word boundaries on alphanumeric
+ * edges so e.g. "rent" does not falsely match "parent" or "current", and "shell" does not match "michelle".
+ */
+function matchesKeywordToken(normalizedText: string, keyword: string): boolean {
+  const escaped = escapeRegex(keyword);
+  const startBoundary = /^[a-z0-9]/.test(keyword) ? '(?:^|[^a-z0-9])' : '';
+  const endBoundary = /[a-z0-9]$/.test(keyword) ? '(?:$|[^a-z0-9])' : '';
+  const pattern = new RegExp(`${startBoundary}${escaped}${endBoundary}`, 'i');
+  return pattern.test(normalizedText);
+}
+
 /**
  * Returns true if a category should be auto-filled by the keyword engine.
  */
@@ -41,7 +57,7 @@ export function shouldAutoCategorize(category: string | undefined | null): boole
 
 /**
  * Matches a transaction description against keywordRules using longest-keyword-first priority
- * for maximum specificity.
+ * with word-boundary safety so short words never trigger inside unrelated words.
  */
 export function matchKeywordCategory(
   description: string,
@@ -56,7 +72,7 @@ export function matchKeywordCategory(
     .sort((a, b) => b[0].length - a[0].length);
 
   for (const [keyword, category] of entries) {
-    if (normalized.includes(keyword)) {
+    if (matchesKeywordToken(normalized, keyword)) {
       return category;
     }
   }
@@ -65,8 +81,8 @@ export function matchKeywordCategory(
 
 /**
  * Extracts a clean, reusable merchant keyword from a transaction description for adaptive learning.
- * Example: "SQ *TRADER JOE'S #142" -> "trader joe's"
- * Example: "Biweekly Payroll Deposit" -> "biweekly payroll deposit"
+ * Strips processor prefixes (SQ *, TST*, POS), store numbers (#1234), dates, and random alphanumeric
+ * transaction reference codes (e.g., AMZN MKTP US*2X9K1L -> "amzn mktp").
  */
 export function extractMerchantKeyword(description: string): string | null {
   let cleaned = description.trim().toLowerCase();
@@ -76,10 +92,11 @@ export function extractMerchantKeyword(description: string): string | null {
     cleaned = cleaned.replace(prefix, '');
   }
 
-  // Strip store numbers (#1234), trailing numeric codes, dates, and URLs
   cleaned = cleaned
     .replace(/#\s*\d+[a-z0-9-]*/g, ' ')
     .replace(/\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/g, ' ')
+    .replace(/\*[a-z0-9]{4,}\b/g, ' ')
+    .replace(/\b(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{5,}\b/g, ' ')
     .replace(/\b\d{3,}\b/g, ' ')
     .replace(/\.com\b/g, '')
     .replace(/[^a-z0-9'&\s-]/g, ' ')
@@ -88,7 +105,6 @@ export function extractMerchantKeyword(description: string): string | null {
 
   if (!cleaned) return null;
 
-  // Keep up to the first 3 meaningful words so rule stays reusable across branches
   const words = cleaned.split(' ').filter((w) => w.length > 0);
   const meaningful = words.filter((w) => !STOP_WORDS.has(w) || words.length <= 2);
   const chosen = (meaningful.length > 0 ? meaningful : words).slice(0, 3).join(' ').trim();

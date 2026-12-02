@@ -148,6 +148,8 @@ export function renderBudgetsView(container: HTMLElement, store: AppStore): void
                       Math.abs(row.remaining)
                     )} over</span>`;
 
+            const inputId = `cap-${row.category.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+
             return `
               <article class="budget-card">
                 <div class="budget-card__head">
@@ -156,12 +158,12 @@ export function renderBudgetsView(container: HTMLElement, store: AppStore): void
                 </div>
 
                 <div class="budget-card__cap-row">
-                  <label class="field-label" for="cap-${escapeHtml(row.category)}">Monthly Cap</label>
+                  <label class="field-label" for="${inputId}">Monthly Cap</label>
                   <div class="money-input-wrap budget-cap-input">
                     <span class="currency-prefix">$</span>
                     <input
                       type="number"
-                      id="cap-${escapeHtml(row.category)}"
+                      id="${inputId}"
                       class="input"
                       data-budget-category="${escapeHtml(row.category)}"
                       data-money="true"

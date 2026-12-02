@@ -42,6 +42,7 @@ export function sanitizeAppState(raw: unknown): AppState {
   const obj = raw as Record<string, unknown>;
 
   const transactions: Transaction[] = [];
+  const seenTxIds = new Set<string>();
   if (Array.isArray(obj.transactions)) {
     for (const item of obj.transactions) {
       if (!item || typeof item !== 'object') continue;
@@ -51,7 +52,13 @@ export function sanitizeAppState(raw: unknown): AppState {
       const amount = roundMoney(Math.abs(Number(t.amount ?? 0)));
       if (!Number.isFinite(amount) || amount <= 0) continue;
       const type = t.type === 'income' ? 'income' : 'expense';
-      const id = typeof t.id === 'string' && t.id.trim() ? t.id.trim() : `tx_${transactions.length + 1}`;
+      let id = typeof t.id === 'string' && t.id.trim() ? t.id.trim() : '';
+      if (!id || seenTxIds.has(id)) {
+        let seq = transactions.length + 1;
+        while (seenTxIds.has(`tx_${seq}`)) seq += 1;
+        id = `tx_${seq}`;
+      }
+      seenTxIds.add(id);
       transactions.push({
         id,
         date,
@@ -86,6 +93,7 @@ export function sanitizeAppState(raw: unknown): AppState {
   }
 
   const netWorthAccounts: NetWorthAccount[] = [];
+  const seenAccIds = new Set<string>();
   if (Array.isArray(obj.netWorthAccounts)) {
     for (const item of obj.netWorthAccounts) {
       if (!item || typeof item !== 'object') continue;
@@ -97,8 +105,13 @@ export function sanitizeAppState(raw: unknown): AppState {
         : group === 'asset'
           ? 'Other Asset'
           : 'Other Loan';
-      const id =
-        typeof a.id === 'string' && a.id.trim() ? a.id.trim() : `nw_${netWorthAccounts.length + 1}`;
+      let id = typeof a.id === 'string' && a.id.trim() ? a.id.trim() : '';
+      if (!id || seenAccIds.has(id)) {
+        let seq = netWorthAccounts.length + 1;
+        while (seenAccIds.has(`nw_${seq}`)) seq += 1;
+        id = `nw_${seq}`;
+      }
+      seenAccIds.add(id);
       netWorthAccounts.push({
         id,
         group,
@@ -208,6 +221,7 @@ function openIdb(): Promise<IDBDatabase | null> {
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => resolve(null);
+      request.onblocked = () => resolve(null);
     } catch {
       resolve(null);
     }
@@ -218,20 +232,22 @@ export async function saveStateToIndexedDb(state: AppState): Promise<void> {
   const db = await openIdb();
   if (!db) return;
   await new Promise<void>((resolve) => {
+    const done = (): void => {
+      try {
+        db.close();
+      } catch {
+        // Ignore close errors
+      }
+      resolve();
+    };
     try {
       const tx = db.transaction(IDB_STORE, 'readwrite');
       tx.objectStore(IDB_STORE).put(state, IDB_KEY);
-      tx.oncomplete = () => {
-        db.close();
-        resolve();
-      };
-      tx.onerror = () => {
-        db.close();
-        resolve();
-      };
+      tx.oncomplete = done;
+      tx.onerror = done;
+      tx.onabort = done;
     } catch {
-      db.close();
-      resolve();
+      done();
     }
   });
 }
@@ -240,20 +256,22 @@ export async function loadStateFromIndexedDb(): Promise<AppState | null> {
   const db = await openIdb();
   if (!db) return null;
   return new Promise((resolve) => {
+    const finish = (val: AppState | null): void => {
+      try {
+        db.close();
+      } catch {
+        // Ignore close errors
+      }
+      resolve(val);
+    };
     try {
       const tx = db.transaction(IDB_STORE, 'readonly');
       const req = tx.objectStore(IDB_STORE).get(IDB_KEY);
-      req.onsuccess = () => {
-        db.close();
-        resolve(req.result ? sanitizeAppState(req.result) : null);
-      };
-      req.onerror = () => {
-        db.close();
-        resolve(null);
-      };
+      req.onsuccess = () => finish(req.result ? sanitizeAppState(req.result) : null);
+      req.onerror = () => finish(null);
+      tx.onabort = () => finish(null);
     } catch {
-      db.close();
-      resolve(null);
+      finish(null);
     }
   });
 }

@@ -119,7 +119,7 @@ export function clearRuntimeFirebaseConfig(): void {
 
 /**
  * Stage 2 Cloud Sync Engine powered by Firebase Auth (Google) + Cloud Firestore Realtime Subcollections
- * with offline IndexedDB persistence.
+ * with offline IndexedDB persistence, safe snapshot hydration barriers, and tombstone deletions.
  */
 export class FirebaseSyncEngine {
   private app: FirebaseApp | null = null;
@@ -139,15 +139,18 @@ export class FirebaseSyncEngine {
     configSource: 'none',
   };
 
-  // Remote subcollection caches assembled into full AppState on snapshots
   private remoteTransactions = new Map<string, Transaction>();
   private remoteAccounts = new Map<string, NetWorthAccount>();
   private remoteMeta: {
     budgets: Record<string, number>;
     keywordRules: Record<string, string>;
     dashboardLayout: AppState['dashboardLayout'];
+    deletedIds: Record<string, string>;
     lastUpdated: string;
   } | null = null;
+  private txReady = false;
+  private accReady = false;
+  private metaReady = false;
   private isApplyingRemote = false;
 
   constructor(callbacks: FirebaseSyncCallbacks) {
@@ -171,6 +174,15 @@ export class FirebaseSyncEngine {
     this.callbacks.onStatusChange(this.getStatus());
   }
 
+  private resetRemoteCache(): void {
+    this.remoteTransactions.clear();
+    this.remoteAccounts.clear();
+    this.remoteMeta = null;
+    this.txReady = false;
+    this.accReady = false;
+    this.metaReady = false;
+  }
+
   private refreshConnectivityStatus(): void {
     if (!this.currentUser) return;
     if (!navigator.onLine) {
@@ -189,6 +201,7 @@ export class FirebaseSyncEngine {
 
   public async initialize(): Promise<void> {
     this.teardownListeners();
+    this.resetRemoteCache();
     if (this.authUnsub) {
       this.authUnsub();
       this.authUnsub = null;
@@ -208,7 +221,6 @@ export class FirebaseSyncEngine {
     }
 
     try {
-      // Tear down existing named app if reconfiguring at runtime
       const existing = getApps().find((a) => a.name === 'antigravity-budget');
       if (existing) {
         await deleteApp(existing);
@@ -224,7 +236,6 @@ export class FirebaseSyncEngine {
           }),
         });
       } catch {
-        // Fallback if IndexedDB is unavailable in private browsing or test environments
         this.db = initializeFirestore(this.app, {});
       }
 
@@ -234,9 +245,8 @@ export class FirebaseSyncEngine {
         message: 'Firebase ready — sign in with Google to link desktop & phone.',
       });
 
-      // Handle mobile redirect sign-in result if returning from OAuth redirect
       getRedirectResult(this.auth).catch(() => {
-        // Handled cleanly via onAuthStateChanged or explicit user action
+        // Handled cleanly via onAuthStateChanged
       });
 
       this.authUnsub = onAuthStateChanged(this.auth, (user) => {
@@ -271,7 +281,6 @@ export class FirebaseSyncEngine {
       await signInWithPopup(this.auth, provider);
     } catch (err) {
       const code = (err as { code?: string })?.code ?? '';
-      // Mobile Safari / PWA standalone blocks popups — gracefully fall back to redirect
       if (
         code === 'auth/popup-blocked' ||
         code === 'auth/operation-not-supported-in-this-environment'
@@ -289,6 +298,7 @@ export class FirebaseSyncEngine {
 
   public async signOutUser(): Promise<void> {
     this.teardownListeners();
+    this.resetRemoteCache();
     if (this.auth) {
       await signOut(this.auth);
     }
@@ -311,6 +321,7 @@ export class FirebaseSyncEngine {
 
   private async handleAuthState(user: User | null): Promise<void> {
     this.teardownListeners();
+    this.resetRemoteCache();
     this.currentUser = user;
 
     if (!user || !this.db) {
@@ -332,16 +343,17 @@ export class FirebaseSyncEngine {
       message: 'Reconciling local and cloud ledgers...',
     });
 
-    await this.performInitialMerge(user.uid);
+    await this.reconcileWithCloud();
     this.startRealtimeListeners(user.uid);
   }
 
   /**
-   * Reconciles local data with Firestore on initial sign-in so neither computer nor phone loses edits.
+   * Non-destructively pulls Firestore state, merges with the freshest local state honoring
+   * deletedIds tombstones, applies locally, and pushes the reconciled delta back to Firestore.
    */
-  private async performInitialMerge(uid: string): Promise<void> {
-    if (!this.db) return;
-    const localState = this.callbacks.getLocalState();
+  public async reconcileWithCloud(): Promise<void> {
+    if (!this.db || !this.currentUser) return;
+    const uid = this.currentUser.uid;
 
     const [txSnap, accSnap, metaSnap] = await Promise.all([
       getDocs(collection(this.db, 'users', uid, 'transactions')),
@@ -349,8 +361,17 @@ export class FirebaseSyncEngine {
       getDoc(doc(this.db, 'users', uid, 'meta', 'config')),
     ]);
 
-    const cloudTransactions: Transaction[] = txSnap.docs.map((d) => d.data() as Transaction);
-    const cloudAccounts: NetWorthAccount[] = accSnap.docs.map((d) => d.data() as NetWorthAccount);
+    // Read local state AFTER awaiting cloud reads so concurrent local edits aren't overwritten
+    const localState = this.callbacks.getLocalState();
+
+    const cloudTransactions: Transaction[] = txSnap.docs.map((d) => ({
+      ...(d.data() as Transaction),
+      id: d.id,
+    }));
+    const cloudAccounts: NetWorthAccount[] = accSnap.docs.map((d) => ({
+      ...(d.data() as NetWorthAccount),
+      id: d.id,
+    }));
     const cloudMeta = metaSnap.exists()
       ? (metaSnap.data() as Record<string, unknown>)
       : null;
@@ -359,7 +380,6 @@ export class FirebaseSyncEngine {
       cloudTransactions.length > 0 || cloudAccounts.length > 0 || cloudMeta !== null;
 
     if (!hasCloudData) {
-      // Push local state up to initialize user's cloud space
       await this.pushFullState(localState);
       return;
     }
@@ -375,9 +395,12 @@ export class FirebaseSyncEngine {
       budgets: cloudMeta?.budgets ?? {},
       keywordRules: cloudMeta?.keywordRules ?? localState.keywordRules,
       dashboardLayout: cloudMeta?.dashboardLayout ?? localState.dashboardLayout,
+      deletedIds: cloudMeta?.deletedIds ?? {},
     });
 
-    const { merged } = mergeAppStates(localState, cloudState);
+    const { merged, addedTransactions, updatedTransactions, mergedAccounts, mergedRules } =
+      mergeAppStates(localState, cloudState);
+
     this.isApplyingRemote = true;
     try {
       this.callbacks.applyRemoteState(merged);
@@ -385,24 +408,55 @@ export class FirebaseSyncEngine {
       this.isApplyingRemote = false;
     }
 
-    await this.pushFullState(merged);
+    // Only write back to Firestore if local had new/updated/deleted entries missing from cloud
+    const cloudTxIds = new Set(cloudState.transactions.map((t) => t.id));
+    const cloudAccIds = new Set(cloudState.netWorthAccounts.map((a) => a.id));
+    const localHasDelta =
+      merged.transactions.length !== cloudState.transactions.length ||
+      merged.netWorthAccounts.length !== cloudState.netWorthAccounts.length ||
+      merged.transactions.some((t) => !cloudTxIds.has(t.id)) ||
+      merged.netWorthAccounts.some((a) => !cloudAccIds.has(a.id)) ||
+      addedTransactions > 0 ||
+      updatedTransactions > 0 ||
+      mergedAccounts > 0 ||
+      mergedRules > 0 ||
+      JSON.stringify(merged.budgets) !== JSON.stringify(cloudState.budgets) ||
+      JSON.stringify(merged.dashboardLayout) !== JSON.stringify(cloudState.dashboardLayout) ||
+      JSON.stringify(merged.deletedIds ?? {}) !== JSON.stringify(cloudState.deletedIds ?? {});
+
+    if (localHasDelta) {
+      await this.pushFullState(merged);
+    } else {
+      this.touchSyncTimestamp();
+    }
   }
 
   private startRealtimeListeners(uid: string): void {
     if (!this.db) return;
-    this.remoteTransactions.clear();
-    this.remoteAccounts.clear();
+    this.resetRemoteCache();
 
     const emitAssembled = (): void => {
-      if (!this.remoteMeta) return;
+      // Barrier: never overwrite local ledger before all 3 initial collection snapshots have delivered
+      if (!this.txReady || !this.accReady || !this.metaReady) return;
+
+      const fallback = this.callbacks.getLocalState();
+      const meta = this.remoteMeta ?? {
+        budgets: fallback.budgets,
+        keywordRules: fallback.keywordRules,
+        dashboardLayout: fallback.dashboardLayout,
+        deletedIds: fallback.deletedIds ?? {},
+        lastUpdated: fallback.lastUpdated,
+      };
+
       const assembled = sanitizeAppState({
         version: 2,
-        lastUpdated: this.remoteMeta.lastUpdated,
+        lastUpdated: meta.lastUpdated,
         transactions: Array.from(this.remoteTransactions.values()),
         netWorthAccounts: Array.from(this.remoteAccounts.values()),
-        budgets: this.remoteMeta.budgets,
-        keywordRules: this.remoteMeta.keywordRules,
-        dashboardLayout: this.remoteMeta.dashboardLayout,
+        budgets: meta.budgets,
+        keywordRules: meta.keywordRules,
+        dashboardLayout: meta.dashboardLayout,
+        deletedIds: meta.deletedIds,
       });
 
       this.isApplyingRemote = true;
@@ -433,6 +487,7 @@ export class FirebaseSyncEngine {
             amount: roundMoney(Math.abs(Number(data.amount ?? 0))),
           });
         });
+        this.txReady = true;
         if (!snap.metadata.hasPendingWrites) {
           emitAssembled();
         }
@@ -453,6 +508,7 @@ export class FirebaseSyncEngine {
             limit: roundMoney(Math.max(0, Number(data.limit ?? 0))),
           });
         });
+        this.accReady = true;
         if (!snap.metadata.hasPendingWrites) {
           emitAssembled();
         }
@@ -469,14 +525,18 @@ export class FirebaseSyncEngine {
             budgets: (data.budgets as Record<string, number>) ?? {},
             keywordRules: (data.keywordRules as Record<string, string>) ?? {},
             dashboardLayout: normalizeDashboardLayout(data.dashboardLayout),
+            deletedIds: (data.deletedIds as Record<string, string>) ?? {},
             lastUpdated:
               typeof data.lastUpdated === 'string'
                 ? data.lastUpdated
                 : new Date().toISOString(),
           };
-          if (!docSnap.metadata.hasPendingWrites) {
-            emitAssembled();
-          }
+        } else {
+          this.remoteMeta = null;
+        }
+        this.metaReady = true;
+        if (!docSnap.metadata.hasPendingWrites) {
+          emitAssembled();
         }
       },
       (err) => this.emitStatus({ status: 'error', message: err.message })
@@ -500,6 +560,7 @@ export class FirebaseSyncEngine {
   public async deleteTransaction(id: string): Promise<void> {
     if (this.isApplyingRemote || !this.currentUser || !this.db) return;
     await deleteDoc(doc(this.db, 'users', this.currentUser.uid, 'transactions', id));
+    await this.pushConfig(this.callbacks.getLocalState());
     this.touchSyncTimestamp();
   }
 
@@ -516,6 +577,7 @@ export class FirebaseSyncEngine {
   public async deleteAccount(id: string): Promise<void> {
     if (this.isApplyingRemote || !this.currentUser || !this.db) return;
     await deleteDoc(doc(this.db, 'users', this.currentUser.uid, 'netWorthAccounts', id));
+    await this.pushConfig(this.callbacks.getLocalState());
     this.touchSyncTimestamp();
   }
 
@@ -528,6 +590,7 @@ export class FirebaseSyncEngine {
         budgets: state.budgets,
         keywordRules: state.keywordRules,
         dashboardLayout: state.dashboardLayout,
+        deletedIds: state.deletedIds ?? {},
         lastUpdated: state.lastUpdated,
       },
       { merge: true }
@@ -536,13 +599,12 @@ export class FirebaseSyncEngine {
   }
 
   /**
-   * Synchronizes a complete AppState snapshot (used on CSV Replace, Sample Load, or Force Sync).
+   * Synchronizes a complete AppState snapshot (used on CSV Replace, Sample Load, or Reconcile).
    */
   public async pushFullState(state: AppState): Promise<void> {
     if (this.isApplyingRemote || !this.currentUser || !this.db) return;
     const uid = this.currentUser.uid;
 
-    // Fetch existing cloud doc IDs so deletions/replacements stay exact
     const [existingTx, existingAcc] = await Promise.all([
       getDocs(collection(this.db, 'users', uid, 'transactions')),
       getDocs(collection(this.db, 'users', uid, 'netWorthAccounts')),
@@ -551,7 +613,6 @@ export class FirebaseSyncEngine {
     const keepTxIds = new Set(state.transactions.map((t) => t.id));
     const keepAccIds = new Set(state.netWorthAccounts.map((a) => a.id));
 
-    const ops: (() => void)[] = [];
     let batch = writeBatch(this.db);
     let opCount = 0;
 
@@ -595,11 +656,11 @@ export class FirebaseSyncEngine {
       budgets: state.budgets,
       keywordRules: state.keywordRules,
       dashboardLayout: state.dashboardLayout,
+      deletedIds: state.deletedIds ?? {},
       lastUpdated: state.lastUpdated,
     });
     opCount += 1;
 
-    void ops;
     await flushIfNeeded(true);
     this.touchSyncTimestamp();
   }

@@ -84,4 +84,51 @@ describe('Stage 1 Local Sync (AGB2 codes, JSON snapshots, deduplicated merge)', 
     expect(skippedDuplicates).toBe(1);
     expect(merged.transactions).toHaveLength(2);
   });
+
+  it('honors deletedIds tombstones and preserves distinct identical same-day transactions during merge', () => {
+    const deviceA = createEmptyState();
+    deviceA.transactions.push({
+      id: 'tx_deleted',
+      date: '2026-12-01',
+      type: 'expense',
+      category: 'Dining',
+      description: 'Old Coffee',
+      amount: 5.5,
+      account: 'Card',
+      notes: '',
+      updatedAt: '2026-12-01T08:00:00.000Z',
+    });
+
+    const deviceB = createEmptyState();
+    // Device B deleted tx_deleted at a newer timestamp and added two identical $5.75 coffees on the same day
+    deviceB.deletedIds = { tx_deleted: new Date().toISOString() };
+    deviceB.transactions.push(
+      {
+        id: 'tx_coffee_1',
+        date: '2026-12-04',
+        type: 'expense',
+        category: 'Dining',
+        description: 'Starbucks',
+        amount: 5.75,
+        account: 'Card',
+        notes: '',
+        updatedAt: '2026-12-04T09:00:00.000Z',
+      },
+      {
+        id: 'tx_coffee_2',
+        date: '2026-12-04',
+        type: 'expense',
+        category: 'Dining',
+        description: 'Starbucks',
+        amount: 5.75,
+        account: 'Card',
+        notes: '',
+        updatedAt: '2026-12-04T14:00:00.000Z',
+      }
+    );
+
+    const { merged } = mergeAppStates(deviceA, deviceB);
+    expect(merged.transactions.find((t) => t.id === 'tx_deleted')).toBeUndefined();
+    expect(merged.transactions.filter((t) => t.description === 'Starbucks')).toHaveLength(2);
+  });
 });

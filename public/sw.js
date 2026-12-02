@@ -1,4 +1,4 @@
-const CACHE_NAME = 'antigravity-budget-v2';
+const CACHE_NAME = 'antigravity-budget-v3';
 const CORE_ASSETS = ['./', './index.html', './manifest.json', './icons/favicon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -78,7 +78,7 @@ self.addEventListener('fetch', (event) => {
             if (fresh.ok) cache.put(request, fresh.clone());
             return fresh;
           })
-          .catch(() => cached);
+          .catch(() => cached || new Response('', { status: 503 }));
         return cached || networkPromise;
       })
     );

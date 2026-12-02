@@ -283,12 +283,20 @@ function bootstrap(): void {
     openTransactionModal(store);
   });
 
+  const updateSyncChrome = (): void => {
+    const info = store.getUi().syncStatus;
+    syncDot.className = `sync-dot sync-dot--${info.status}`;
+    syncLabel.textContent = getSyncPillLabel(info.status, info.userEmail);
+  };
+
   store.subscribe(render);
+  store.subscribeSyncStatus(updateSyncChrome);
   render();
 
-  // Async hydration fallback + Stage 2 Firebase init
-  void store.hydrateFromIndexedDbFallback();
-  void firebaseEngine.initialize();
+  // Hydrate IndexedDB backup BEFORE initializing Firebase so local offline data is never raced
+  void store.hydrateFromIndexedDbFallback().finally(() => {
+    void firebaseEngine.initialize();
+  });
 
   // Register offline PWA Service Worker in production builds
   if ('serviceWorker' in navigator && import.meta.env.PROD) {

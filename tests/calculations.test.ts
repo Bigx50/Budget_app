@@ -239,4 +239,51 @@ describe('financial calculations & zero-denominator guards', () => {
     expect(mon?.amount).toBe(45);
     expect(dailyTrend).toHaveLength(2);
   });
+
+  it('flags $1,000.40 / $1,000.00 as over_budget using exact cents and guards -0.0% / $0-asset debt ratio', () => {
+    const txs: Transaction[] = [
+      {
+        id: '1',
+        date: '2026-12-01',
+        type: 'income',
+        category: 'Salary',
+        description: 'Pay',
+        amount: 1000,
+        account: 'Checking',
+        notes: '',
+      },
+      {
+        id: '2',
+        date: '2026-12-02',
+        type: 'expense',
+        category: 'Groceries',
+        description: 'Shop',
+        amount: 1000.4,
+        account: 'Card',
+        notes: '',
+      },
+    ];
+    const summary = computePeriodSummary(txs);
+    expect(Object.is(summary.savingsRatePct, -0)).toBe(false);
+    expect(summary.savingsRatePct).toBe(0);
+
+    const budget = computeBudgetStats(txs, { Groceries: 1000 }, ['Groceries']);
+    expect(budget.rows[0]?.status).toBe('over_budget');
+    expect(budget.overBudgetCount).toBe(1);
+
+    // Zero assets with liabilities -> null ratio (not a false 100.0%)
+    const debtOnly = computeNetWorthSummary([
+      {
+        id: 'd1',
+        group: 'liability',
+        subtype: 'Student Loan',
+        name: 'Loan',
+        balance: 5000,
+        apr: 4.5,
+        limit: 0,
+        notes: '',
+      },
+    ]);
+    expect(debtOnly.debtToAssetRatioPct).toBeNull();
+  });
 });

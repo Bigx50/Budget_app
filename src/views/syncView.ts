@@ -48,6 +48,11 @@ export function renderSyncView(
     .slice(0, 1)
     .toUpperCase();
 
+  const safePhotoUrl =
+    syncInfo.userPhotoUrl && /^https?:\/\//i.test(syncInfo.userPhotoUrl)
+      ? syncInfo.userPhotoUrl
+      : null;
+
   container.innerHTML = `
     <div class="view-stack">
       <!-- Stage 2: Firebase Real-Time Cloud Sync -->
@@ -66,8 +71,8 @@ export function renderSyncView(
           <div class="sync-user-info">
             <div class="sync-avatar">
               ${
-                syncInfo.userPhotoUrl
-                  ? `<img src="${escapeHtml(syncInfo.userPhotoUrl)}" alt="" referrerpolicy="no-referrer" />`
+                safePhotoUrl
+                  ? `<img src="${escapeHtml(safePhotoUrl)}" alt="" referrerpolicy="no-referrer" />`
                   : escapeHtml(initials)
               }
             </div>
@@ -295,22 +300,25 @@ export function renderSyncView(
 
   container.querySelector('#btn-fb-force-sync')?.addEventListener('click', async () => {
     try {
-      await firebaseEngine.pushFullState(store.getState());
-      showToast('Cloud ledger synchronized (ﾉ◕ヮ◕)ﾉ*:･ﾟ✧', 'success');
+      await firebaseEngine.reconcileWithCloud();
+      showToast('Merged & synced with cloud ledger (ﾉ◕ヮ◕)ﾉ*:･ﾟ✧', 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Sync push failed.', 'danger');
+      showToast(err instanceof Error ? err.message : 'Cloud sync failed.', 'danger');
     }
   });
 
-  // Auto-populate individual fields when pasting raw Firebase JSON snippet
+  // Auto-populate individual fields when pasting raw Firebase JSON or JS snippet
   container.querySelector<HTMLTextAreaElement>('#fb-json-paste')?.addEventListener('input', (e) => {
     const raw = (e.target as HTMLTextAreaElement).value.trim();
     if (!raw) return;
     try {
-      // Allow pasting either strict JSON or JS object snippet from Firebase Console
-      const jsonNormalized = raw
-        .replace(/const\s+firebaseConfig\s*=\s*/, '')
-        .replace(/;\s*$/, '')
+      const braceStart = raw.indexOf('{');
+      const braceEnd = raw.lastIndexOf('}');
+      const slice = braceStart !== -1 && braceEnd > braceStart ? raw.slice(braceStart, braceEnd + 1) : raw;
+      const jsonNormalized = slice
+        .replace(/\/\/[^\n]*/g, '')
+        .replace(/'([^']*)'/g, '"$1"')
+        .replace(/,\s*}/g, '}')
         .replace(/([{,]\s*)([a-zA-Z0-9_]+)\s*:/g, '$1"$2":');
       const parsed = JSON.parse(jsonNormalized) as Partial<FirebaseConfig>;
       const fields: (keyof FirebaseConfig)[] = [
@@ -515,14 +523,17 @@ export function renderSyncView(
   });
 
   container.querySelector('#btn-sync-clear-all')?.addEventListener('click', () => {
+    const cloudNotice = firebaseEngine.isSignedIn()
+      ? ' Because you are signed in to Firebase, this will also clear your synced cloud vault across connected devices (sign out first to clear only this device).'
+      : '';
     openConfirmModal({
-      title: 'Clear All Local Data',
-      message: 'Erase all transactions, budgets, and Net Worth accounts on this device and return to an empty ledger?',
+      title: 'Clear All Data',
+      message: `Erase all transactions, budgets, and Net Worth accounts and return to an empty ledger?${cloudNotice}`,
       confirmLabel: 'Clear Everything',
       danger: true,
       onConfirm: () => {
         store.clearAllData();
-        showToast('All local data cleared — fresh scroll ready.', 'info');
+        showToast('All data cleared — fresh scroll ready.', 'info');
       },
     });
   });

@@ -1,70 +1,181 @@
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '../constants';
 import type { AppStore } from '../state/store';
-import { filterTransactionsByPeriod } from '../utils/calculations';
+import type { TransactionType } from '../types';
+import { computeFilteredTotals, filterTransactionsByPeriod } from '../utils/calculations';
 import {
   computeTransactionFingerprint,
   exportTransactionsToCsv,
   generateSampleCsvTemplate,
   parseCsvTransactions,
   type CsvParseResult,
+  type CsvSignConvention,
 } from '../utils/csv';
 import { formatCurrency } from '../utils/currency';
 import { formatMonthLabel, getTodayIso } from '../utils/date';
 import { downloadTextFile, escapeHtml, openConfirmModal, showToast } from '../utils/dom';
 
-let pendingPreview: { filename: string; result: CsvParseResult } | null = null;
+interface PendingCsvState {
+  filename: string;
+  rawText: string;
+  signConvention: CsvSignConvention;
+  rowTypeOverrides: Map<number, TransactionType>;
+}
+
+let pendingCsv: PendingCsvState | null = null;
 let ruleSearchQuery = '';
+
+function conventionLabel(conv: Exclude<CsvSignConvention, 'auto'>): string {
+  switch (conv) {
+    case 'bank_signed':
+      return 'Bank Signed (+ Deposit / − Expense)';
+    case 'credit_card_inverted':
+      return 'Credit Card (+ Charge / − Refund or Payment)';
+    case 'positive_expenses':
+      return 'Unsigned Positive Amounts (Type/Category rules)';
+  }
+}
+
+function buildEffectiveRows(
+  result: CsvParseResult,
+  overrides: Map<number, TransactionType>
+): CsvParseResult['rows'] {
+  return result.rows.map((r) => {
+    const forcedType = overrides.get(r.rowNumber);
+    if (!forcedType || forcedType === r.transaction.type) return r;
+    const nextCat =
+      forcedType === 'income' && r.transaction.category === 'Other'
+        ? 'Other Income'
+        : forcedType === 'expense' && r.transaction.category === 'Other Income'
+          ? 'Other'
+          : r.transaction.category;
+    return {
+      ...r,
+      transaction: {
+        ...r.transaction,
+        type: forcedType,
+        category: nextCat,
+      },
+    };
+  });
+}
 
 function renderCsvPreview(host: HTMLElement, store: AppStore): void {
   const previewBox = host.querySelector<HTMLElement>('#csv-preview-container');
   if (!previewBox) return;
 
-  if (!pendingPreview) {
+  if (!pendingCsv) {
     previewBox.innerHTML = '';
     return;
   }
 
-  const { filename, result } = pendingPreview;
-  const existingFingerprints = new Set(
-    store.getState().transactions.map((t) => computeTransactionFingerprint(t))
-  );
+  const parsed = parseCsvTransactions(pendingCsv.rawText, store.getState().keywordRules, {
+    signConvention: pendingCsv.signConvention,
+  });
+  const effectiveRows = buildEffectiveRows(parsed, pendingCsv.rowTypeOverrides);
+
+  // Multiset duplicate estimate matching store.importCsvTransactions exactly
+  const existingCounts = new Map<string, number>();
+  for (const t of store.getState().transactions) {
+    const fp = computeTransactionFingerprint(t);
+    existingCounts.set(fp, (existingCounts.get(fp) ?? 0) + 1);
+  }
 
   let duplicateEstimate = 0;
-  const seenInFile = new Set<string>();
-  for (const r of result.rows) {
+  for (const r of effectiveRows) {
     const fp = computeTransactionFingerprint(r.transaction);
-    if (existingFingerprints.has(fp) || seenInFile.has(fp)) {
+    const remaining = existingCounts.get(fp) ?? 0;
+    if (remaining > 0) {
+      existingCounts.set(fp, remaining - 1);
       duplicateEstimate += 1;
-    } else {
-      seenInFile.add(fp);
     }
   }
-  const newEstimate = result.rows.length - duplicateEstimate;
+  const newEstimate = effectiveRows.length - duplicateEstimate;
+
+  const previewTotals = computeFilteredTotals(
+    effectiveRows.map((r, i) => ({ ...r.transaction, id: `preview_${i}` }))
+  );
 
   const detectedLabels = [
-    result.columns.date >= 0 ? `Date: "${result.headers[result.columns.date]}"` : null,
-    result.columns.description >= 0
-      ? `Desc: "${result.headers[result.columns.description]}"`
+    parsed.columns.date >= 0 ? `Date: "${parsed.headers[parsed.columns.date]}"` : null,
+    parsed.columns.description >= 0
+      ? `Desc: "${parsed.headers[parsed.columns.description]}"`
       : null,
-    result.columns.amount >= 0 ? `Amount: "${result.headers[result.columns.amount]}"` : null,
-    result.columns.debit >= 0 ? `Debit: "${result.headers[result.columns.debit]}"` : null,
-    result.columns.credit >= 0 ? `Credit: "${result.headers[result.columns.credit]}"` : null,
-    result.columns.category >= 0 ? `Category: "${result.headers[result.columns.category]}"` : null,
-    result.columns.type >= 0 ? `Type: "${result.headers[result.columns.type]}"` : null,
+    parsed.columns.amount >= 0 ? `Amount: "${parsed.headers[parsed.columns.amount]}"` : null,
+    parsed.columns.debit >= 0 ? `Debit: "${parsed.headers[parsed.columns.debit]}"` : null,
+    parsed.columns.credit >= 0 ? `Credit: "${parsed.headers[parsed.columns.credit]}"` : null,
+    parsed.columns.category >= 0 ? `Category: "${parsed.headers[parsed.columns.category]}"` : null,
+    parsed.columns.type >= 0 ? `Type: "${parsed.headers[parsed.columns.type]}"` : null,
+    parsed.columns.account >= 0 ? `Account: "${parsed.headers[parsed.columns.account]}"` : null,
   ].filter(Boolean);
+
+  const skippedDetailsHtml =
+    parsed.skippedRows.length > 0
+      ? `<details class="details-toggle" style="margin-top:0;">
+           <summary>View ${parsed.skippedRows.length} skipped ${
+             parsed.skippedRows.length === 1 ? 'row' : 'rows'
+           }</summary>
+           <ul class="setup-steps" style="margin-bottom:0;">
+             ${parsed.skippedRows
+               .slice(0, 25)
+               .map(
+                 (s) =>
+                   `<li>Row ${s.rowNumber}: ${escapeHtml(s.reason)}</li>`
+               )
+               .join('')}
+           </ul>
+         </details>`
+      : '';
 
   previewBox.innerHTML = `
     <div class="csv-preview-box">
       <div class="overview-toolbar">
         <div>
-          <strong>Parsed: ${escapeHtml(filename)}</strong>
+          <strong>Parsed: ${escapeHtml(pendingCsv.filename)}</strong>
           <p class="card-subtitle">
-            ${result.rows.length} valid rows • ${newEstimate} new • ${duplicateEstimate} duplicates •
-            ${result.autoCategorizedCount} auto-categorized by keyword rules
-            ${result.skippedRows.length > 0 ? ` • ${result.skippedRows.length} skipped` : ''}
+            ${effectiveRows.length} valid rows • ${newEstimate} new • ${duplicateEstimate} duplicates •
+            ${parsed.autoCategorizedCount} auto-categorized
+            ${parsed.skippedRows.length > 0 ? ` • ${parsed.skippedRows.length} skipped` : ''}
           </p>
         </div>
         <button type="button" class="btn btn--ghost btn--sm" id="btn-csv-clear-preview">Clear Preview</button>
+      </div>
+
+      <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;justify-content:space-between;">
+        <div class="field" style="min-width:250px;flex:1 1 260px;">
+          <label class="field-label" for="csv-sign-convention">Amount Sign Convention</label>
+          <select id="csv-sign-convention" class="select">
+            <option value="auto" ${pendingCsv.signConvention === 'auto' ? 'selected' : ''}>
+              Auto-Detected: ${escapeHtml(conventionLabel(parsed.detectedSignConvention))}
+            </option>
+            <option value="bank_signed" ${pendingCsv.signConvention === 'bank_signed' ? 'selected' : ''}>
+              Bank Signed (+ Deposit / − Expense)
+            </option>
+            <option value="credit_card_inverted" ${
+              pendingCsv.signConvention === 'credit_card_inverted' ? 'selected' : ''
+            }>
+              Credit Card (+ Charge / − Refund or Payment)
+            </option>
+            <option value="positive_expenses" ${
+              pendingCsv.signConvention === 'positive_expenses' ? 'selected' : ''
+            }>
+              Unsigned Positive Amounts (Type/Category rules)
+            </option>
+          </select>
+        </div>
+
+        <div class="filtered-totals" style="flex:1 1 280px;padding:9px 14px;">
+          <div class="filtered-totals__metrics">
+            <span>Deposits: <strong class="money tone-pine">${formatCurrency(
+              previewTotals.income
+            )}</strong></span>
+            <span>Expenses: <strong class="money tone-vermilion">${formatCurrency(
+              previewTotals.expenses
+            )}</strong></span>
+            <span>Net: <strong class="money ${
+              previewTotals.net >= 0 ? 'tone-pine' : 'tone-vermilion'
+            }">${formatCurrency(previewTotals.net, { signed: previewTotals.net !== 0 })}</strong></span>
+          </div>
+        </div>
       </div>
 
       ${
@@ -77,47 +188,66 @@ function renderCsvPreview(host: HTMLElement, store: AppStore): void {
           : ''
       }
 
+      ${skippedDetailsHtml}
+
       ${
-        result.rows.length > 0
-          ? `<div class="table-wrap" style="max-height:240px;">
+        effectiveRows.length > 0
+          ? `<p class="card-subtitle">Tip: Click any <strong>Income</strong> / <strong>Expense</strong> pill below to flip a row before importing.</p>
+             <div class="table-wrap" style="max-height:280px;">
                <table class="ledger-table">
                  <thead>
                    <tr>
                      <th>Date</th>
                      <th>Description</th>
                      <th>Category</th>
-                     <th>Type</th>
+                     <th>Type (Click to flip)</th>
                      <th class="is-right">Amount</th>
                    </tr>
                  </thead>
                  <tbody>
-                   ${result.rows
-                     .slice(0, 12)
-                     .map(
-                       (r) => `
-                     <tr>
-                       <td class="tabular">${escapeHtml(r.transaction.date)}</td>
-                       <td>${escapeHtml(r.transaction.description)}</td>
-                       <td>
-                         <span class="badge ${
-                           r.autoCategorized ? 'badge--indigo' : 'badge--neutral'
-                         }">
-                           ${escapeHtml(r.transaction.category)}
-                           ${r.autoCategorized ? ' ★ auto' : ''}
-                         </span>
-                       </td>
-                       <td>${escapeHtml(r.transaction.type)}</td>
-                       <td class="is-right money">${formatCurrency(r.transaction.amount)}</td>
-                     </tr>
-                   `
-                     )
+                   ${effectiveRows
+                     .slice(0, 40)
+                     .map((r) => {
+                       const isInc = r.transaction.type === 'income';
+                       return `
+                         <tr>
+                           <td class="tabular">${escapeHtml(r.transaction.date)}</td>
+                           <td>${escapeHtml(r.transaction.description)}</td>
+                           <td>
+                             <span class="badge ${
+                               r.autoCategorized ? 'badge--indigo' : 'badge--neutral'
+                             }">
+                               ${escapeHtml(r.transaction.category)}
+                               ${r.autoCategorized ? ' ★ auto' : ''}
+                             </span>
+                           </td>
+                           <td>
+                             <button
+                               type="button"
+                               class="badge ${isInc ? 'badge--pine' : 'badge--vermilion'}"
+                               data-flip-row="${r.rowNumber}"
+                               title="Click to toggle Income / Expense"
+                               style="cursor:pointer;border:none;"
+                             >
+                               ${isInc ? 'Income (Deposit)' : 'Expense'} ⇄
+                             </button>
+                           </td>
+                           <td class="is-right money ${isInc ? 'tone-pine' : 'tone-vermilion'}">
+                             <strong>${formatCurrency(
+                               isInc ? r.transaction.amount : -r.transaction.amount,
+                               { signed: true }
+                             )}</strong>
+                           </td>
+                         </tr>
+                       `;
+                     })
                      .join('')}
                  </tbody>
                </table>
              </div>
              ${
-               result.rows.length > 12
-                 ? `<p class="card-subtitle">Showing first 12 of ${result.rows.length} rows.</p>`
+               effectiveRows.length > 40
+                 ? `<p class="card-subtitle">Showing first 40 of ${effectiveRows.length} rows.</p>`
                  : ''
              }
              <div class="csv-actions-row">
@@ -125,29 +255,53 @@ function renderCsvPreview(host: HTMLElement, store: AppStore): void {
                  Merge (${newEstimate} new, skip ${duplicateEstimate} duplicates)
                </button>
                <button type="button" class="btn btn--vermilion" id="btn-csv-commit-replace">
-                 Replace Entire Ledger (${result.rows.length} rows)
+                 Replace Entire Ledger (${effectiveRows.length} rows)
                </button>
              </div>`
           : `<p class="tone-vermilion">${escapeHtml(
-              result.skippedRows[0]?.reason ?? 'No valid transactions detected in this CSV.'
+              parsed.skippedRows[0]?.reason ?? 'No valid transactions detected in this CSV.'
             )}</p>`
       }
     </div>
   `;
 
   previewBox.querySelector('#btn-csv-clear-preview')?.addEventListener('click', () => {
-    pendingPreview = null;
+    pendingCsv = null;
     renderCsvPreview(host, store);
   });
 
+  previewBox
+    .querySelector<HTMLSelectElement>('#csv-sign-convention')
+    ?.addEventListener('change', (e) => {
+      if (!pendingCsv) return;
+      pendingCsv.signConvention = (e.target as HTMLSelectElement).value as CsvSignConvention;
+      pendingCsv.rowTypeOverrides.clear();
+      renderCsvPreview(host, store);
+    });
+
+  previewBox.querySelectorAll<HTMLButtonElement>('[data-flip-row]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!pendingCsv) return;
+      const rowNum = Number(btn.dataset.flipRow);
+      const currentRow = effectiveRows.find((r) => r.rowNumber === rowNum);
+      if (!currentRow) return;
+      const flipped: TransactionType =
+        currentRow.transaction.type === 'income' ? 'expense' : 'income';
+      pendingCsv.rowTypeOverrides.set(rowNum, flipped);
+      renderCsvPreview(host, store);
+    });
+  });
+
   previewBox.querySelector('#btn-csv-commit-merge')?.addEventListener('click', () => {
-    if (!pendingPreview) return;
-    const report = store.importCsvTransactions(
-      pendingPreview.result.rows.map((r) => r.transaction),
-      'merge'
-    );
-    const autoCount = pendingPreview.result.autoCategorizedCount;
-    pendingPreview = null;
+    if (!pendingCsv) return;
+    const rowsToImport = effectiveRows.map((r) => r.transaction);
+    const autoCount = parsed.autoCategorizedCount;
+    // Clear preview BEFORE store mutation so synchronous re-render doesn't re-draw a stale preview
+    pendingCsv = null;
+    const report = store.importCsvTransactions(rowsToImport, 'merge');
+    if (report.importedCount === 0) {
+      renderCsvPreview(host, store);
+    }
     showToast(
       `Imported ${report.importedCount} new, skipped ${report.skippedDuplicates} duplicates (${autoCount} auto-categorized) (ﾉ◕ヮ◕)ﾉ*:･ﾟ✧`,
       'success',
@@ -156,16 +310,17 @@ function renderCsvPreview(host: HTMLElement, store: AppStore): void {
   });
 
   previewBox.querySelector('#btn-csv-commit-replace')?.addEventListener('click', () => {
-    if (!pendingPreview) return;
-    const rows = pendingPreview.result.rows.map((r) => r.transaction);
+    if (!pendingCsv) return;
+    const filename = pendingCsv.filename;
+    const rowsToImport = effectiveRows.map((r) => r.transaction);
     openConfirmModal({
       title: 'Replace Entire Ledger',
-      message: `This will replace all ${store.getState().transactions.length} existing transactions with ${rows.length} rows from "${filename}". Continue?`,
+      message: `This will replace all ${store.getState().transactions.length} existing transactions with ${rowsToImport.length} rows from "${filename}". Continue?`,
       confirmLabel: 'Replace Ledger',
       danger: true,
       onConfirm: () => {
-        const report = store.importCsvTransactions(rows, 'replace');
-        pendingPreview = null;
+        pendingCsv = null;
+        const report = store.importCsvTransactions(rowsToImport, 'replace');
         showToast(
           `Ledger replaced with ${report.importedCount} transactions (ﾉ◕ヮ◕)ﾉ*:･ﾟ✧`,
           'success'
@@ -241,7 +396,7 @@ export function renderCsvRulesView(container: HTMLElement, store: AppStore): voi
           <div>
             <h2 class="card-title">Smart CSV Import &amp; Export</h2>
             <p class="card-subtitle">
-              RFC-4180 parser with auto column detection, longest-keyword categorization, and duplicate-safe Merge mode
+              RFC-4180 parser with bank/card sign detection, separate Debit/Credit support, word-boundary categorization &amp; duplicate protection
             </p>
           </div>
           <button type="button" class="btn btn--ghost btn--sm" id="btn-download-sample-csv">
@@ -250,10 +405,10 @@ export function renderCsvRulesView(container: HTMLElement, store: AppStore): voi
         </div>
 
         <div class="dropzone" id="csv-dropzone" role="button" tabindex="0">
-          <input type="file" id="csv-file-input" accept=".csv,text/csv" class="sr-only" />
+          <input type="file" id="csv-file-input" accept=".csv,text/csv,.tsv" class="sr-only" />
           <div class="dropzone__title">Drop a bank or budget .CSV file here, or click to browse</div>
           <div class="dropzone__sub">
-            Recognizes Date (YYYY-MM-DD, MM/DD/YYYY), Description/Merchant/Payee, Category, Type, Amount/Debit/Credit, Account, Notes
+            Recognizes Date (YYYY-MM-DD, MM/DD/YYYY), Description/Merchant/Payee, Category, Type, Amount or Debit/Credit, Account, Notes
           </div>
         </div>
 
@@ -342,9 +497,12 @@ export function renderCsvRulesView(container: HTMLElement, store: AppStore): voi
   const handleFile = (file: File): void => {
     const reader = new FileReader();
     reader.onload = () => {
-      const text = String(reader.result ?? '');
-      const result = parseCsvTransactions(text, store.getState().keywordRules);
-      pendingPreview = { filename: file.name, result };
+      pendingCsv = {
+        filename: file.name,
+        rawText: String(reader.result ?? ''),
+        signConvention: 'auto',
+        rowTypeOverrides: new Map(),
+      };
       renderCsvPreview(container, store);
     };
     reader.readAsText(file);

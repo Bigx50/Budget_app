@@ -47,9 +47,10 @@ export function showToast(message: string, tone: ToastTone = 'info', durationMs 
 }
 
 let activeModalCleanup: (() => void) | null = null;
+let previouslyFocusedEl: HTMLElement | null = null;
 
 /**
- * Closes any currently open in-page modal.
+ * Closes any currently open in-page modal and restores keyboard focus.
  */
 export function closeModal(): void {
   const root = document.getElementById('modal-root');
@@ -62,6 +63,10 @@ export function closeModal(): void {
     activeModalCleanup();
     activeModalCleanup = null;
   }
+  if (previouslyFocusedEl && document.contains(previouslyFocusedEl)) {
+    previouslyFocusedEl.focus();
+  }
+  previouslyFocusedEl = null;
 }
 
 /**
@@ -74,7 +79,9 @@ export function openModal(options: {
   width?: 'sm' | 'md' | 'lg';
   onMount?: (dialogEl: HTMLElement) => void;
 }): void {
+  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   closeModal();
+  previouslyFocusedEl = opener;
   const root = document.getElementById('modal-root');
   if (!root) return;
 
@@ -122,6 +129,7 @@ export function openModal(options: {
 
 /**
  * In-page Sumi-e confirmation dialog replacing native window.confirm.
+ * Focuses Cancel by default when danger=true to prevent accidental Enter confirmations.
  */
 export function openConfirmModal(options: {
   title: string;
@@ -137,7 +145,7 @@ export function openConfirmModal(options: {
     bodyHtml: `
       <p class="confirm-copy">${escapeHtml(options.message)}</p>
       <div class="modal-actions">
-        <button type="button" class="btn btn--ghost" data-modal-close="true">
+        <button type="button" class="btn btn--ghost" id="confirm-modal-cancel" data-modal-close="true">
           ${escapeHtml(options.cancelLabel ?? 'Cancel')}
         </button>
         <button type="button" class="btn ${options.danger ? 'btn--danger' : 'btn--primary'}" id="confirm-modal-ok">
@@ -147,7 +155,8 @@ export function openConfirmModal(options: {
     `,
     onMount: (dialog) => {
       const okBtn = dialog.querySelector<HTMLButtonElement>('#confirm-modal-ok');
-      okBtn?.focus();
+      const cancelBtn = dialog.querySelector<HTMLButtonElement>('#confirm-modal-cancel');
+      (options.danger ? cancelBtn : okBtn)?.focus();
       okBtn?.addEventListener('click', () => {
         closeModal();
         options.onConfirm();

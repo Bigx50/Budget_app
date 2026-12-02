@@ -16,7 +16,7 @@ import type {
 import { getAvailableMonths } from '../utils/calculations';
 import { computeTransactionFingerprint } from '../utils/csv';
 import { roundMoney } from '../utils/currency';
-import { getTodayIso } from '../utils/date';
+import { getTodayIso, normalizeDate } from '../utils/date';
 import { createId } from '../utils/dom';
 import { extractMerchantKeyword, shouldAutoCategorize } from '../utils/keywords';
 import { mergeAppStates, type MergeSummary } from '../sync/localSync';
@@ -52,12 +52,15 @@ export interface CsvImportReport {
 }
 
 type Listener = () => void;
+type SyncStatusListener = (status: SyncStatusInfo) => void;
 
 export class AppStore {
   private state: AppState;
   private ui: StoreUiState;
   private listeners = new Set<Listener>();
+  private syncStatusListeners = new Set<SyncStatusListener>();
   private cloudBridge: CloudSyncBridge | null = null;
+  private userSelectedBudgetMonth = false;
 
   constructor(initialState?: AppState) {
     this.state = initialState ?? loadStateFromLocalStorage();
@@ -114,6 +117,15 @@ export class AppStore {
     return () => this.listeners.delete(listener);
   }
 
+  /**
+   * Subscribes exclusively to sync connection status updates so background cloud/network
+   * transitions do not destroy active forms or chart tooltips in the workspace.
+   */
+  public subscribeSyncStatus(listener: SyncStatusListener): () => void {
+    this.syncStatusListeners.add(listener);
+    return () => this.syncStatusListeners.delete(listener);
+  }
+
   public getState(): AppState {
     return this.state;
   }
@@ -125,6 +137,12 @@ export class AppStore {
   private notify(): void {
     for (const listener of this.listeners) {
       listener();
+    }
+  }
+
+  private notifySyncStatus(): void {
+    for (const listener of this.syncStatusListeners) {
+      listener(this.ui.syncStatus);
     }
   }
 
@@ -141,7 +159,7 @@ export class AppStore {
     }
     if (this.ui.selectedPeriod !== 'all') {
       this.ui.budgetMonth = this.ui.selectedPeriod;
-    } else if (months.length > 0 && !months.includes(this.ui.budgetMonth)) {
+    } else if (!this.userSelectedBudgetMonth && months.length > 0 && !months.includes(this.ui.budgetMonth)) {
       this.ui.budgetMonth = months[0]!;
     }
   }
@@ -161,12 +179,14 @@ export class AppStore {
     this.ui.selectedPeriod = period;
     if (period !== 'all') {
       this.ui.budgetMonth = period;
+      this.userSelectedBudgetMonth = false;
     }
     this.notify();
   }
 
   public setBudgetMonth(monthKey: string): void {
     this.ui.budgetMonth = monthKey;
+    this.userSelectedBudgetMonth = true;
     this.notify();
   }
 
@@ -183,8 +203,21 @@ export class AppStore {
   }
 
   public setSyncStatus(status: SyncStatusInfo): void {
+    const prev = this.ui.syncStatus;
+    const authChanged =
+      prev.status !== status.status &&
+      (prev.userEmail !== status.userEmail ||
+        prev.configSource !== status.configSource ||
+        prev.status === 'unconfigured' ||
+        status.status === 'unconfigured');
+
     this.ui.syncStatus = status;
-    this.notify();
+    this.notifySyncStatus();
+
+    // Only re-render Sync view on meaningful auth/config state transitions, never wiping unrelated active forms
+    if (authChanged && this.ui.activeTab === 'sync') {
+      this.notify();
+    }
   }
 
   // ---- Adaptive Keyword Learning ----
@@ -195,6 +228,9 @@ export class AppStore {
     if (!keyword) return null;
     const existing = this.state.keywordRules[keyword];
     if (existing === category) return null;
+    // Do not let a one-off Refund overwrite an established merchant shopping/dining rule
+    if (existing && category.trim().toLowerCase() === 'refund') return null;
+
     this.state.keywordRules = {
       ...this.state.keywordRules,
       [keyword]: category,
@@ -208,9 +244,10 @@ export class AppStore {
     input: Omit<Transaction, 'id' | 'updatedAt'>
   ): { transaction: Transaction; learnedKeyword: string | null } {
     const now = new Date().toISOString();
+    const canonicalDate = normalizeDate(input.date) ?? getTodayIso();
     const transaction: Transaction = {
       id: createId('tx'),
-      date: input.date,
+      date: canonicalDate,
       type: input.type,
       category: input.category.trim() || (input.type === 'income' ? 'Other Income' : 'Other'),
       description: input.description.trim() || 'Untitled Entry',
@@ -246,9 +283,10 @@ export class AppStore {
     const idx = this.state.transactions.findIndex((t) => t.id === id);
     if (idx === -1) return { transaction: null, learnedKeyword: null };
 
+    const canonicalDate = normalizeDate(patch.date) ?? this.state.transactions[idx]!.date;
     const updated: Transaction = {
       id,
-      date: patch.date,
+      date: canonicalDate,
       type: patch.type,
       category: patch.category.trim() || (patch.type === 'income' ? 'Other Income' : 'Other'),
       description: patch.description.trim() || 'Untitled Entry',
@@ -293,6 +331,11 @@ export class AppStore {
     this.notify();
   }
 
+  /**
+   * Imports CSV transactions using multiset fingerprint counts in Merge mode so two legitimate
+   * identical same-day transactions within a CSV are BOTH kept, while re-importing the same CSV
+   * skips exact duplicates cleanly.
+   */
   public importCsvTransactions(
     incoming: Omit<Transaction, 'id' | 'updatedAt'>[],
     mode: 'merge' | 'replace'
@@ -302,6 +345,7 @@ export class AppStore {
     if (mode === 'replace') {
       const next: Transaction[] = incoming.map((row) => ({
         ...row,
+        date: normalizeDate(row.date) ?? row.date,
         id: createId('tx'),
         amount: roundMoney(Math.abs(row.amount)),
         updatedAt: now,
@@ -319,23 +363,28 @@ export class AppStore {
       };
     }
 
-    const fingerprints = new Set(
-      this.state.transactions.map((t) => computeTransactionFingerprint(t))
-    );
+    const existingCounts = new Map<string, number>();
+    for (const t of this.state.transactions) {
+      const fp = computeTransactionFingerprint(t);
+      existingCounts.set(fp, (existingCounts.get(fp) ?? 0) + 1);
+    }
+
     const added: Transaction[] = [];
     let skippedDuplicates = 0;
 
     for (const row of incoming) {
       const normalized = {
         ...row,
+        date: normalizeDate(row.date) ?? row.date,
         amount: roundMoney(Math.abs(row.amount)),
       };
       const fp = computeTransactionFingerprint(normalized);
-      if (fingerprints.has(fp)) {
+      const remaining = existingCounts.get(fp) ?? 0;
+      if (remaining > 0) {
+        existingCounts.set(fp, remaining - 1);
         skippedDuplicates += 1;
         continue;
       }
-      fingerprints.add(fp);
       added.push({
         ...normalized,
         id: createId('tx'),
@@ -366,6 +415,9 @@ export class AppStore {
     const key = category.trim();
     if (!key) return;
     const rounded = roundMoney(Math.max(0, limit));
+    const current = this.state.budgets[key] ?? 0;
+    if (rounded === current) return;
+
     const next = { ...this.state.budgets };
     if (rounded <= 0) {
       delete next[key];
@@ -575,6 +627,7 @@ export class AppStore {
     this.persist();
     this.ui.selectedPeriod = '2026-12';
     this.ui.budgetMonth = '2026-12';
+    this.userSelectedBudgetMonth = false;
     void this.cloudBridge?.pushFullState(this.state);
     this.notify();
   }
@@ -584,6 +637,7 @@ export class AppStore {
     this.persist();
     this.ui.selectedPeriod = 'all';
     this.ui.budgetMonth = getTodayIso().slice(0, 7);
+    this.userSelectedBudgetMonth = false;
     void this.cloudBridge?.pushFullState(this.state);
     this.notify();
   }

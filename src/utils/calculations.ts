@@ -124,10 +124,13 @@ export function computePeriodSummary(transactions: readonly Transaction[]): Peri
   const totalExpenses = fromCents(expenseCents);
   const netCashFlow = fromCents(incomeCents - expenseCents);
 
-  const expenseOfIncomePct =
+  const rawExpensePct =
     incomeCents > 0 ? Number(((expenseCents / incomeCents) * 100).toFixed(1)) : 0;
-  const savingsRatePct =
+  const rawSavingsPct =
     incomeCents > 0 ? Number((((incomeCents - expenseCents) / incomeCents) * 100).toFixed(1)) : 0;
+
+  const expenseOfIncomePct = Object.is(rawExpensePct, -0) ? 0 : rawExpensePct;
+  const savingsRatePct = Object.is(rawSavingsPct, -0) ? 0 : rawSavingsPct;
 
   return {
     totalIncome,
@@ -179,12 +182,9 @@ export function computeNetWorthSummary(accounts: readonly NetWorthAccount[]): Ne
   const netWorth = fromCents(assetCents - liabilityCents);
   const retirementTotal = fromCents(retirementCents);
 
-  let debtToAssetRatioPct: number | null = null;
-  if (assetCents > 0) {
-    debtToAssetRatioPct = Number(((liabilityCents / assetCents) * 100).toFixed(1));
-  } else if (liabilityCents > 0) {
-    debtToAssetRatioPct = 100.0;
-  }
+  // Zero-denominator guard: Debt-to-Asset ratio is undefined (null -> "—") when totalAssets is $0.00
+  const debtToAssetRatioPct =
+    assetCents > 0 ? Number(((liabilityCents / assetCents) * 100).toFixed(1)) : null;
 
   const assetAllocation = Array.from(subtypeMap.entries())
     .filter(([, cents]) => cents > 0)
@@ -249,10 +249,10 @@ export function computeBudgetStats(
       totalLimitCents += limitCents;
       totalSpentCents += spentCents;
       usedPct = Number(((spentCents / limitCents) * 100).toFixed(1));
-      if (usedPct > 100) {
+      if (spentCents > limitCents) {
         status = 'over_budget';
         overBudgetCount += 1;
-      } else if (usedPct >= 80) {
+      } else if (spentCents * 100 >= limitCents * 80) {
         status = 'near_limit';
         nearLimitCount += 1;
       } else {
@@ -462,7 +462,7 @@ export function getSavingsKaomoji(summary: PeriodSummary): string {
   if (summary.incomeCount === 0 && summary.expenseCount === 0) return '(・_・;)';
   if (summary.netCashFlow < 0) return '(╥﹏╥)';
   if (summary.savingsRatePct >= 20) return '(◕‿◕✿)';
-  if (summary.savingsRatePct > 0) return '(*^▽^*)';
+  if (summary.netCashFlow > 0) return '(*^▽^*)';
   return '(・_・;)';
 }
 

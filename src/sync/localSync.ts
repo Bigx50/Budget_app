@@ -3,6 +3,7 @@ import type { AppState, NetWorthAccount, Transaction } from '../types';
 import { computeTransactionFingerprint } from '../utils/csv';
 
 export const SYNC_CODE_PREFIX = 'AGB2:';
+const TOMBSTONE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 
 export interface MergeSummary {
   merged: AppState;
@@ -33,8 +34,22 @@ function base64ToUtf8(base64: string): string {
   return new TextDecoder().decode(bytes);
 }
 
+function pruneTombstones(raw?: Record<string, string>): Record<string, string> {
+  if (!raw) return {};
+  const cutoff = Date.now() - TOMBSTONE_TTL_MS;
+  const pruned: Record<string, string> = {};
+  for (const [id, ts] of Object.entries(raw)) {
+    const parsed = Date.parse(ts);
+    if (id && Number.isFinite(parsed) && parsed >= cutoff) {
+      pruned[id] = ts;
+    }
+  }
+  return pruned;
+}
+
 /**
- * Encodes the full AppState (including Japanese text & kaomoji safely) into an AGB2:<base64> Sync Code.
+ * Encodes the full AppState (including Japanese text, kaomoji, and active tombstones)
+ * into an AGB2:<base64> Sync Code.
  */
 export function encodeSyncCode(state: AppState): string {
   const payload: AppState = {
@@ -45,6 +60,7 @@ export function encodeSyncCode(state: AppState): string {
     netWorthAccounts: state.netWorthAccounts,
     keywordRules: state.keywordRules,
     dashboardLayout: state.dashboardLayout,
+    deletedIds: pruneTombstones(state.deletedIds),
   };
   return `${SYNC_CODE_PREFIX}${utf8ToBase64(JSON.stringify(payload))}`;
 }
@@ -88,6 +104,7 @@ export function exportJsonSnapshot(state: AppState): string {
     netWorthAccounts: state.netWorthAccounts,
     keywordRules: state.keywordRules,
     dashboardLayout: state.dashboardLayout,
+    deletedIds: pruneTombstones(state.deletedIds),
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -112,22 +129,50 @@ export function parseJsonSnapshot(jsonText: string): AppState {
   return sanitizeAppState(parsed);
 }
 
+function parseTs(iso?: string): number {
+  if (!iso) return 0;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
 function isNewerTimestamp(a?: string, b?: string): boolean {
-  if (!a) return false;
-  if (!b) return true;
-  return a.localeCompare(b) > 0;
+  const aMs = parseTs(a);
+  if (aMs === 0) return false;
+  const bMs = parseTs(b);
+  return aMs > bMs;
+}
+
+function isDeletedByTombstone(id: string, itemUpdatedAt: string | undefined, tombstones: Record<string, string>): boolean {
+  const deletedAt = tombstones[id];
+  if (!deletedAt) return false;
+  return parseTs(deletedAt) >= parseTs(itemUpdatedAt);
 }
 
 /**
- * Deduplicating last-write-wins state merger for Stage 1 (Sync Code / JSON) and Stage 2 initial sync.
+ * Deduplicating last-write-wins state merger honoring deletedIds tombstones and multiset
+ * fingerprint counts (so two legitimate identical same-day transactions are preserved).
  */
 export function mergeAppStates(local: AppState, incoming: AppState): MergeSummary {
+  // Combine tombstones keeping the newest deletion timestamp per ID
+  const combinedDeleted: Record<string, string> = {};
+  for (const [id, ts] of Object.entries(pruneTombstones(local.deletedIds))) {
+    combinedDeleted[id] = ts;
+  }
+  for (const [id, ts] of Object.entries(pruneTombstones(incoming.deletedIds))) {
+    if (!combinedDeleted[id] || isNewerTimestamp(ts, combinedDeleted[id])) {
+      combinedDeleted[id] = ts;
+    }
+  }
+
   const txById = new Map<string, Transaction>();
-  const txFingerprints = new Set<string>();
+  // Multiset count of fingerprints from surviving local transactions only
+  const localFingerprintCounts = new Map<string, number>();
 
   for (const tx of local.transactions) {
+    if (isDeletedByTombstone(tx.id, tx.updatedAt, combinedDeleted)) continue;
     txById.set(tx.id, { ...tx });
-    txFingerprints.add(computeTransactionFingerprint(tx));
+    const fp = computeTransactionFingerprint(tx);
+    localFingerprintCounts.set(fp, (localFingerprintCounts.get(fp) ?? 0) + 1);
   }
 
   let addedTransactions = 0;
@@ -135,6 +180,8 @@ export function mergeAppStates(local: AppState, incoming: AppState): MergeSummar
   let skippedDuplicates = 0;
 
   for (const inc of incoming.transactions) {
+    if (isDeletedByTombstone(inc.id, inc.updatedAt, combinedDeleted)) continue;
+
     const existingById = txById.get(inc.id);
     if (existingById) {
       if (isNewerTimestamp(inc.updatedAt, existingById.updatedAt)) {
@@ -147,17 +194,19 @@ export function mergeAppStates(local: AppState, incoming: AppState): MergeSummar
     }
 
     const fp = computeTransactionFingerprint(inc);
-    if (txFingerprints.has(fp)) {
+    const localMatchesRemaining = localFingerprintCounts.get(fp) ?? 0;
+    if (localMatchesRemaining > 0) {
+      // Consume one matching local copy without dropping distinct identical incoming items
+      localFingerprintCounts.set(fp, localMatchesRemaining - 1);
       skippedDuplicates += 1;
       continue;
     }
 
     txById.set(inc.id, { ...inc });
-    txFingerprints.add(fp);
     addedTransactions += 1;
   }
 
-  // Merge Net Worth accounts by ID or normalized (group|subtype|name)
+  // Merge Net Worth accounts by ID or normalized (group|subtype|name), honoring tombstones
   const accountById = new Map<string, NetWorthAccount>();
   const accountKeyToId = new Map<string, string>();
 
@@ -165,12 +214,15 @@ export function mergeAppStates(local: AppState, incoming: AppState): MergeSummar
     `${a.group}|${a.subtype.toLowerCase()}|${a.name.trim().toLowerCase()}`;
 
   for (const acc of local.netWorthAccounts) {
+    if (isDeletedByTombstone(acc.id, acc.updatedAt, combinedDeleted)) continue;
     accountById.set(acc.id, { ...acc });
     accountKeyToId.set(accountKey(acc), acc.id);
   }
 
   let mergedAccounts = 0;
   for (const inc of incoming.netWorthAccounts) {
+    if (isDeletedByTombstone(inc.id, inc.updatedAt, combinedDeleted)) continue;
+
     const existingById = accountById.get(inc.id);
     if (existingById) {
       if (isNewerTimestamp(inc.updatedAt, existingById.updatedAt)) {
@@ -195,7 +247,6 @@ export function mergeAppStates(local: AppState, incoming: AppState): MergeSummar
 
   const incomingIsNewer = isNewerTimestamp(incoming.lastUpdated, local.lastUpdated);
 
-  // Merge budgets & keyword rules (newer device wins on key collisions)
   const budgets = incomingIsNewer
     ? { ...local.budgets, ...incoming.budgets }
     : { ...incoming.budgets, ...local.budgets };
@@ -220,7 +271,7 @@ export function mergeAppStates(local: AppState, incoming: AppState): MergeSummar
     netWorthAccounts: Array.from(accountById.values()),
     keywordRules,
     dashboardLayout,
-    deletedIds: { ...(local.deletedIds ?? {}), ...(incoming.deletedIds ?? {}) },
+    deletedIds: combinedDeleted,
   };
 
   return {

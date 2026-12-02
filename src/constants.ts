@@ -114,9 +114,22 @@ export const DEFAULT_KEYWORD_RULES: Record<string, string> = {
   airbnb: 'Travel',
   payroll: 'Salary',
   'direct deposit': 'Salary',
+  'direct dep': 'Salary',
+  'dir dep': 'Salary',
   paycheck: 'Salary',
+  'ach credit': 'Other Income',
+  'mobile deposit': 'Other Income',
+  'check deposit': 'Other Income',
+  'atm deposit': 'Other Income',
+  'zelle from': 'Other Income',
+  'venmo cashout': 'Other Income',
   dividend: 'Dividends',
   'interest payment': 'Interest',
+  'interest earned': 'Interest',
+  'tax refund': 'Refund',
+  reimbursement: 'Refund',
+  cashback: 'Refund',
+  refund: 'Refund',
 };
 
 export const DEFAULT_DASHBOARD_LAYOUT: DashboardSectionConfig[] = [

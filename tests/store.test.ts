@@ -73,6 +73,36 @@ describe('AppStore state engine, adaptive learning, CSV dedupe & layout persiste
     expect(second.importedCount).toBe(0);
     expect(second.skippedDuplicates).toBe(1);
     expect(store.getState().transactions).toHaveLength(1);
+
+    // Two identical $5.75 coffees on the same day inside one CSV must BOTH be imported,
+    // while re-importing the same CSV skips both!
+    const twoCoffees = [
+      {
+        date: '2026-12-04',
+        type: 'expense' as const,
+        category: 'Dining',
+        description: 'Starbucks',
+        amount: 5.75,
+        account: 'Card',
+        notes: '',
+      },
+      {
+        date: '2026-12-04',
+        type: 'expense' as const,
+        category: 'Dining',
+        description: 'Starbucks',
+        amount: 5.75,
+        account: 'Card',
+        notes: '',
+      },
+    ];
+    const coffeeFirst = store.importCsvTransactions(twoCoffees, 'merge');
+    expect(coffeeFirst.importedCount).toBe(2);
+    expect(coffeeFirst.skippedDuplicates).toBe(0);
+
+    const coffeeReimport = store.importCsvTransactions(twoCoffees, 'merge');
+    expect(coffeeReimport.importedCount).toBe(0);
+    expect(coffeeReimport.skippedDuplicates).toBe(2);
   });
 
   it('swaps and toggles Overview dashboard sections and persists across store reloads', () => {
