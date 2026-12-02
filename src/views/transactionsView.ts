@@ -319,53 +319,43 @@ function openAuditDepositsModal(store: AppStore): void {
                likelyDeposits.length === 1 ? 'match' : 'matches'
              } (plus top ${largestOthers.length} largest outflows for quick inspection).
            </p>
-           <div class="table-wrap" style="max-height:340px;">
-             <table class="ledger-table">
-               <thead>
-                 <tr>
-                   <th style="width:36px;">Fix</th>
-                   <th>Date</th>
-                   <th>Description</th>
-                   <th class="is-right">Amount</th>
-                 </tr>
-               </thead>
-               <tbody>
-                 ${displayList
-                   .map((tx) => {
-                     const preChecked = likelyIds.has(tx.id);
-                     return `
-                       <tr>
-                         <td>
-                           <input
-                             type="checkbox"
-                             data-audit-tx="${escapeHtml(tx.id)}"
-                             ${preChecked ? 'checked' : ''}
-                             style="width:16px;height:16px;accent-color:var(--pine-wash);"
-                           />
-                         </td>
-                         <td class="tabular">${escapeHtml(formatShortDate(tx.date))}</td>
-                         <td>
-                           <div class="ledger-desc">${escapeHtml(tx.description)}</div>
-                           ${
-                             preChecked
-                               ? `<span class="badge badge--pine">Likely deposit</span>`
-                               : `<span class="ledger-notes">${escapeHtml(tx.category)}</span>`
-                           }
-                         </td>
-                         <td class="is-right money tone-vermilion"><strong>${formatCurrency(
+           <div class="audit-tx-list">
+             ${displayList
+               .map((tx) => {
+                 const preChecked = likelyIds.has(tx.id);
+                 return `
+                   <label class="audit-tx-row ${preChecked ? 'is-likely' : ''}">
+                     <input
+                       type="checkbox"
+                       data-audit-tx="${escapeHtml(tx.id)}"
+                       ${preChecked ? 'checked' : ''}
+                       class="audit-tx-row__check"
+                     />
+                     <div class="audit-tx-row__body">
+                       <div class="audit-tx-row__top">
+                         <span class="ledger-desc">${escapeHtml(tx.description)}</span>
+                         <strong class="money tone-vermilion audit-tx-row__amt">${formatCurrency(
                            tx.amount
-                         )}</strong></td>
-                       </tr>
-                     `;
-                   })
-                   .join('')}
-               </tbody>
-             </table>
+                         )}</strong>
+                       </div>
+                       <div class="audit-tx-row__meta">
+                         <span class="tabular">${escapeHtml(formatShortDate(tx.date))}</span>
+                         ${
+                           preChecked
+                             ? `<span class="badge badge--pine">Likely deposit</span>`
+                             : `<span>${escapeHtml(tx.category)}</span>`
+                         }
+                       </div>
+                     </div>
+                   </label>
+                 `;
+               })
+               .join('')}
            </div>
            <div class="modal-actions">
              <button type="button" class="btn btn--ghost" data-modal-close="true">Cancel</button>
              <button type="button" class="btn btn--pine" id="btn-audit-apply">
-               Convert Checked to Income (Deposit)
+               Convert to Income (Deposit)
              </button>
            </div>`,
     onMount: (dialog) => {

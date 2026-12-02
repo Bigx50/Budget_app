@@ -205,7 +205,9 @@ function bootstrap(): void {
     const ui = store.getUi();
     const activeNav = NAV_ITEMS.find((n) => n.id === ui.activeTab) ?? NAV_ITEMS[0]!;
 
-    titleEl.textContent = activeNav.title;
+    titleEl.innerHTML = `<span class="topbar-title-desktop">${escapeHtml(
+      activeNav.title
+    )}</span><span class="topbar-title-mobile">${escapeHtml(activeNav.mobileLabel)}</span>`;
     subtitleEl.textContent = activeNav.subtitle;
 
     // Update active nav styling
