@@ -1,0 +1,303 @@
+import './styles/tokens.css';
+import './styles/layout.css';
+import './styles/components.css';
+import './styles/views.css';
+
+import { destroyAllCharts } from './charts/chartFactory';
+import { AppStore } from './state/store';
+import { FirebaseSyncEngine } from './sync/firebaseSync';
+import type { AppTab } from './types';
+import { getAvailableMonths } from './utils/calculations';
+import { formatMonthLabel } from './utils/date';
+import { escapeHtml } from './utils/dom';
+import { renderBudgetsView } from './views/budgetsView';
+import { renderCsvRulesView } from './views/csvRulesView';
+import { renderNetWorthView } from './views/netWorthView';
+import { renderOverviewView } from './views/overviewView';
+import { renderSyncView } from './views/syncView';
+import { openTransactionModal } from './views/transactionModal';
+import { renderTransactionsView } from './views/transactionsView';
+
+interface NavSpec {
+  id: AppTab;
+  label: string;
+  mobileLabel: string;
+  title: string;
+  subtitle: string;
+  iconSvg: string;
+}
+
+const NAV_ITEMS: readonly NavSpec[] = [
+  {
+    id: 'overview',
+    label: 'Overview',
+    mobileLabel: 'Overview',
+    title: 'Overview',
+    subtitle: 'Cash flow, retirement snapshot, smart insights & customizable layout',
+    iconSvg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>`,
+  },
+  {
+    id: 'transactions',
+    label: 'Transactions',
+    mobileLabel: 'Ledger',
+    title: 'Transactions Ledger',
+    subtitle: 'Manual entries, search, filters, and adaptive merchant categorization',
+    iconSvg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>`,
+  },
+  {
+    id: 'budgets',
+    label: 'Budgets',
+    mobileLabel: 'Budgets',
+    title: 'Monthly Category Budgets',
+    subtitle: 'Spending caps, live progress bars, and on-track health indicators',
+    iconSvg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>`,
+  },
+  {
+    id: 'networth',
+    label: 'Net Worth',
+    mobileLabel: 'Wealth',
+    title: 'Net Worth & Retirement',
+    subtitle: '401(k), Roth IRA, retirement funds, loans, and credit utilization',
+    iconSvg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>`,
+  },
+  {
+    id: 'csv',
+    label: 'CSV & Rules',
+    mobileLabel: 'CSV',
+    title: 'CSV Engine & Keyword Rules',
+    subtitle: 'RFC-4180 import/export, duplicate protection & adaptive rule manager',
+    iconSvg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>`,
+  },
+  {
+    id: 'sync',
+    label: 'Sync & Vault',
+    mobileLabel: 'Sync',
+    title: 'Cross-Device Sync',
+    subtitle: 'Computer ↔ Cell Phone sync via Firebase Cloud Firestore or AGB2 tokens',
+    iconSvg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>`,
+  },
+];
+
+function getSyncPillLabel(status: string, email: string | null): string {
+  switch (status) {
+    case 'synced':
+      return email ? `Synced • ${email}` : 'Cloud Synced';
+    case 'connecting':
+      return 'Syncing cloud...';
+    case 'offline_queued':
+      return 'Offline (Queued)';
+    case 'signed_out':
+      return 'Firebase Ready';
+    case 'error':
+      return 'Sync Attention';
+    default:
+      return 'Local-First Mode';
+  }
+}
+
+function bootstrap(): void {
+  const appRoot = document.getElementById('app');
+  if (!appRoot) return;
+
+  const store = new AppStore();
+  const firebaseEngine = new FirebaseSyncEngine({
+    getLocalState: () => store.getState(),
+    applyRemoteState: (next) => store.applyRemoteCloudSnapshot(next),
+    onStatusChange: (info) => store.setSyncStatus(info),
+  });
+
+  store.attachCloudBridge({
+    upsertTransaction: (tx) => firebaseEngine.upsertTransaction(tx),
+    deleteTransaction: (id) => firebaseEngine.deleteTransaction(id),
+    upsertAccount: (acc) => firebaseEngine.upsertAccount(acc),
+    deleteAccount: (id) => firebaseEngine.deleteAccount(id),
+    pushConfig: (state) => firebaseEngine.pushConfig(state),
+    pushFullState: (state) => firebaseEngine.pushFullState(state),
+  });
+
+  // Render static outer app shell once so navigation chrome remains rock-solid
+  appRoot.innerHTML = `
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="Primary Navigation">
+        <div class="brand-lockup">
+          <div class="hanko-seal" aria-hidden="true">墨</div>
+          <div class="brand-text">
+            <div class="brand-title">Anti-Gravity Budget</div>
+            <div class="brand-subtitle">墨絵 Budget &amp; Sync</div>
+          </div>
+        </div>
+
+        <nav class="sidebar-nav" id="sidebar-nav">
+          ${NAV_ITEMS.map(
+            (item) => `
+            <button type="button" class="nav-item" data-nav-tab="${item.id}">
+              ${item.iconSvg}
+              <span>${escapeHtml(item.label)}</span>
+            </button>
+          `
+          ).join('')}
+        </nav>
+
+        <div class="sidebar-footer">
+          <button type="button" class="btn btn--primary btn--block" id="sidebar-add-btn">
+            + Add Transaction
+          </button>
+          <button type="button" class="sync-pill" id="sidebar-sync-pill" data-nav-tab="sync">
+            <span class="sync-dot" id="sidebar-sync-dot"></span>
+            <span class="sync-pill__text" id="sidebar-sync-label">Local-First Mode</span>
+          </button>
+        </div>
+      </aside>
+
+      <div class="main-area">
+        <header class="topbar">
+          <div class="topbar-left">
+            <div class="mobile-brand">
+              <div class="hanko-seal" aria-hidden="true">墨</div>
+            </div>
+            <div class="topbar-heading">
+              <h1 class="page-title" id="topbar-title">Overview</h1>
+              <p class="page-subtitle" id="topbar-subtitle"></p>
+            </div>
+          </div>
+
+          <div class="topbar-actions">
+            <div class="period-control" id="global-period-wrap">
+              <label class="period-label" for="global-period-select">Period</label>
+              <select id="global-period-select" class="select period-select" aria-label="Filter period">
+                <option value="all">All Months</option>
+              </select>
+            </div>
+            <button type="button" class="btn btn--primary btn--sm" id="topbar-add-btn">
+              + <span class="topbar-add-label">Add Transaction</span>
+            </button>
+          </div>
+        </header>
+
+        <main class="workspace-content" id="workspace-main"></main>
+      </div>
+
+      <nav class="mobile-nav" aria-label="Mobile Navigation">
+        <div class="mobile-nav-grid">
+          ${NAV_ITEMS.map(
+            (item) => `
+            <button type="button" class="mobile-nav-btn" data-nav-tab="${item.id}">
+              ${item.iconSvg}
+              <span>${escapeHtml(item.mobileLabel)}</span>
+            </button>
+          `
+          ).join('')}
+        </div>
+      </nav>
+    </div>
+  `;
+
+  const workspace = appRoot.querySelector<HTMLElement>('#workspace-main')!;
+  const titleEl = appRoot.querySelector<HTMLElement>('#topbar-title')!;
+  const subtitleEl = appRoot.querySelector<HTMLElement>('#topbar-subtitle')!;
+  const periodSelect = appRoot.querySelector<HTMLSelectElement>('#global-period-select')!;
+  const periodWrap = appRoot.querySelector<HTMLElement>('#global-period-wrap')!;
+  const syncDot = appRoot.querySelector<HTMLElement>('#sidebar-sync-dot')!;
+  const syncLabel = appRoot.querySelector<HTMLElement>('#sidebar-sync-label')!;
+
+  const render = (): void => {
+    const state = store.getState();
+    const ui = store.getUi();
+    const activeNav = NAV_ITEMS.find((n) => n.id === ui.activeTab) ?? NAV_ITEMS[0]!;
+
+    titleEl.textContent = activeNav.title;
+    subtitleEl.textContent = activeNav.subtitle;
+
+    // Update active nav styling
+    appRoot.querySelectorAll<HTMLElement>('[data-nav-tab]').forEach((el) => {
+      el.classList.toggle('is-active', el.dataset.navTab === ui.activeTab);
+    });
+
+    // Show global period filter where period-scoped
+    const showPeriod =
+      ui.activeTab === 'overview' ||
+      ui.activeTab === 'transactions' ||
+      ui.activeTab === 'csv';
+    periodWrap.style.display = showPeriod ? '' : 'none';
+
+    // Update period dropdown options dynamically from transaction history
+    const months = getAvailableMonths(state.transactions);
+    periodSelect.innerHTML = [
+      `<option value="all" ${ui.selectedPeriod === 'all' ? 'selected' : ''}>All Months</option>`,
+      ...months.map(
+        (m) =>
+          `<option value="${escapeHtml(m)}" ${ui.selectedPeriod === m ? 'selected' : ''}>${escapeHtml(
+            formatMonthLabel(m, true)
+          )} (${escapeHtml(m)})</option>`
+      ),
+    ].join('');
+
+    // Update sidebar sync status indicator
+    syncDot.className = `sync-dot sync-dot--${ui.syncStatus.status}`;
+    syncLabel.textContent = getSyncPillLabel(ui.syncStatus.status, ui.syncStatus.userEmail);
+
+    // Destroy previous Chart.js instances before rendering next view
+    destroyAllCharts();
+
+    switch (ui.activeTab) {
+      case 'overview':
+        renderOverviewView(workspace, store);
+        break;
+      case 'transactions':
+        renderTransactionsView(workspace, store);
+        break;
+      case 'budgets':
+        renderBudgetsView(workspace, store);
+        break;
+      case 'networth':
+        renderNetWorthView(workspace, store);
+        break;
+      case 'csv':
+        renderCsvRulesView(workspace, store);
+        break;
+      case 'sync':
+        renderSyncView(workspace, store, firebaseEngine);
+        break;
+    }
+  };
+
+  // Wire global chrome listeners
+  appRoot.querySelectorAll<HTMLElement>('[data-nav-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tab = btn.dataset.navTab as AppTab;
+      if (tab) {
+        store.setActiveTab(tab);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    });
+  });
+
+  periodSelect.addEventListener('change', () => {
+    store.setSelectedPeriod(periodSelect.value);
+  });
+
+  appRoot.querySelector('#sidebar-add-btn')?.addEventListener('click', () => {
+    openTransactionModal(store);
+  });
+  appRoot.querySelector('#topbar-add-btn')?.addEventListener('click', () => {
+    openTransactionModal(store);
+  });
+
+  store.subscribe(render);
+  render();
+
+  // Async hydration fallback + Stage 2 Firebase init
+  void store.hydrateFromIndexedDbFallback();
+  void firebaseEngine.initialize();
+
+  // Register offline PWA Service Worker in production builds
+  if ('serviceWorker' in navigator && import.meta.env.PROD) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch(() => {
+        // Non-blocking if SW registration fails in restricted iframe/host
+      });
+    });
+  }
+}
+
+bootstrap();

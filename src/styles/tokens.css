@@ -1,0 +1,156 @@
+:root {
+  /* Japanese Sumi-e (墨絵) Palette */
+  --washi-bg: #f4f0e6;
+  --washi-surface: #fbf9f3;
+  --washi-surface-alt: #f7f3ea;
+  --washi-hover: #efeae0;
+  --border-hairline: #dcd4c3;
+  --border-strong: #c6bca7;
+
+  --sumi-dark: #1c1b18;
+  --sumi-mid: #4a463f;
+  --sumi-light: #7c756b;
+
+  --hanko-vermilion: #b83b2a;
+  --hanko-vermilion-soft: rgba(184, 59, 42, 0.1);
+  --hanko-vermilion-tint: rgba(184, 59, 42, 0.06);
+
+  --pine-wash: #2f5d50;
+  --pine-wash-soft: rgba(47, 93, 80, 0.11);
+
+  --indigo-ink: #3b556e;
+  --indigo-ink-soft: rgba(59, 85, 110, 0.11);
+
+  --warm-ochre: #b07a32;
+  --warm-ochre-soft: rgba(176, 122, 50, 0.13);
+
+  /* Typography */
+  --font-serif: 'Noto Serif JP', 'Shippori Mincho', Georgia, 'Times New Roman', serif;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+
+  /* Geometry & Motion */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  --shadow-card: 0 1px 2px rgba(28, 27, 24, 0.04), 0 8px 24px -18px rgba(28, 27, 24, 0.14);
+  --shadow-elevated: 0 12px 32px -12px rgba(28, 27, 24, 0.22), 0 2px 6px rgba(28, 27, 24, 0.06);
+  --ease-sumi: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --sidebar-width: 248px;
+  --topbar-height: 64px;
+  --mobile-nav-height: 64px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: 16px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  background-color: var(--washi-bg);
+  color: var(--sumi-dark);
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  font-family: var(--font-sans);
+  font-size: 0.9375rem;
+  line-height: 1.55;
+  color: var(--sumi-dark);
+  background-color: var(--washi-bg);
+  background-image:
+    radial-gradient(ellipse 68% 45% at 94% 4%, rgba(28, 27, 24, 0.045) 0%, transparent 70%),
+    radial-gradient(ellipse 52% 40% at 8% 96%, rgba(47, 93, 80, 0.04) 0%, transparent 70%);
+  background-attachment: fixed;
+  overflow-x: clip;
+}
+
+/* Subtle washi rice-paper grain overlay */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.032;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 220 220' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--font-serif);
+  font-weight: 600;
+  color: var(--sumi-dark);
+  margin: 0;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+}
+
+p {
+  margin: 0;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+.money,
+.tabular,
+input[data-money='true'] {
+  font-variant-numeric: tabular-nums;
+}
+
+.tone-pine {
+  color: var(--pine-wash);
+}
+
+.tone-vermilion {
+  color: var(--hanko-vermilion);
+}
+
+.tone-indigo {
+  color: var(--indigo-ink);
+}
+
+.tone-ochre {
+  color: var(--warm-ochre);
+}
+
+.tone-muted {
+  color: var(--sumi-light);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  border: 0;
+}
+
+/* Focus ring honoring Sumi-e aesthetic */
+:focus-visible {
+  outline: 2px solid var(--indigo-ink);
+  outline-offset: 2px;
+}

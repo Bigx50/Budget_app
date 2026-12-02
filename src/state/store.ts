@@ -1,0 +1,590 @@
+import {
+  createEmptyState,
+  createSampleState,
+  DEFAULT_DASHBOARD_LAYOUT,
+  DEFAULT_KEYWORD_RULES,
+} from '../constants';
+import type {
+  AppState,
+  AppTab,
+  DashboardSectionId,
+  NetWorthAccount,
+  PatternMode,
+  SyncStatusInfo,
+  Transaction,
+} from '../types';
+import { getAvailableMonths } from '../utils/calculations';
+import { computeTransactionFingerprint } from '../utils/csv';
+import { roundMoney } from '../utils/currency';
+import { getTodayIso } from '../utils/date';
+import { createId } from '../utils/dom';
+import { extractMerchantKeyword, shouldAutoCategorize } from '../utils/keywords';
+import { mergeAppStates, type MergeSummary } from '../sync/localSync';
+import {
+  loadStateFromIndexedDb,
+  loadStateFromLocalStorage,
+  saveStateToIndexedDb,
+  saveStateToLocalStorage,
+} from './storage';
+
+export interface CloudSyncBridge {
+  upsertTransaction: (tx: Transaction) => Promise<void>;
+  deleteTransaction: (id: string) => Promise<void>;
+  upsertAccount: (account: NetWorthAccount) => Promise<void>;
+  deleteAccount: (id: string) => Promise<void>;
+  pushConfig: (state: AppState) => Promise<void>;
+  pushFullState: (state: AppState) => Promise<void>;
+}
+
+export interface StoreUiState {
+  activeTab: AppTab;
+  selectedPeriod: string; // 'all' | 'YYYY-MM'
+  budgetMonth: string; // 'YYYY-MM'
+  patternMode: PatternMode;
+  isCustomizingLayout: boolean;
+  syncStatus: SyncStatusInfo;
+}
+
+export interface CsvImportReport {
+  importedCount: number;
+  skippedDuplicates: number;
+  mode: 'merge' | 'replace';
+}
+
+type Listener = () => void;
+
+export class AppStore {
+  private state: AppState;
+  private ui: StoreUiState;
+  private listeners = new Set<Listener>();
+  private cloudBridge: CloudSyncBridge | null = null;
+
+  constructor(initialState?: AppState) {
+    this.state = initialState ?? loadStateFromLocalStorage();
+    const months = getAvailableMonths(this.state.transactions);
+    this.ui = {
+      activeTab: 'overview',
+      selectedPeriod: 'all',
+      budgetMonth: months[0] ?? getTodayIso().slice(0, 7),
+      patternMode: 'weekday',
+      isCustomizingLayout: false,
+      syncStatus: {
+        status: 'unconfigured',
+        userEmail: null,
+        userDisplayName: null,
+        userPhotoUrl: null,
+        lastSyncedAt: null,
+        message: 'Local-first mode active.',
+        configSource: 'none',
+      },
+    };
+  }
+
+  public attachCloudBridge(bridge: CloudSyncBridge): void {
+    this.cloudBridge = bridge;
+  }
+
+  /**
+   * Restores backup from IndexedDB if localStorage was cleared by the browser.
+   */
+  public async hydrateFromIndexedDbFallback(): Promise<void> {
+    if (
+      this.state.transactions.length > 0 ||
+      this.state.netWorthAccounts.length > 0 ||
+      Object.keys(this.state.budgets).length > 0
+    ) {
+      return;
+    }
+    const idbState = await loadStateFromIndexedDb();
+    if (
+      idbState &&
+      (idbState.transactions.length > 0 ||
+        idbState.netWorthAccounts.length > 0 ||
+        Object.keys(idbState.budgets).length > 0)
+    ) {
+      this.state = idbState;
+      saveStateToLocalStorage(this.state);
+      this.reconcilePeriodSelection();
+      this.notify();
+    }
+  }
+
+  public subscribe(listener: Listener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  public getState(): AppState {
+    return this.state;
+  }
+
+  public getUi(): StoreUiState {
+    return this.ui;
+  }
+
+  private notify(): void {
+    for (const listener of this.listeners) {
+      listener();
+    }
+  }
+
+  private persist(): void {
+    this.state.lastUpdated = new Date().toISOString();
+    saveStateToLocalStorage(this.state);
+    void saveStateToIndexedDb(this.state);
+  }
+
+  private reconcilePeriodSelection(): void {
+    const months = getAvailableMonths(this.state.transactions);
+    if (this.ui.selectedPeriod !== 'all' && !months.includes(this.ui.selectedPeriod)) {
+      this.ui.selectedPeriod = months[0] ?? 'all';
+    }
+    if (this.ui.selectedPeriod !== 'all') {
+      this.ui.budgetMonth = this.ui.selectedPeriod;
+    } else if (months.length > 0 && !months.includes(this.ui.budgetMonth)) {
+      this.ui.budgetMonth = months[0]!;
+    }
+  }
+
+  // ---- UI Navigation & Filters ----
+
+  public setActiveTab(tab: AppTab): void {
+    if (this.ui.activeTab === tab) return;
+    this.ui.activeTab = tab;
+    if (tab !== 'overview') {
+      this.ui.isCustomizingLayout = false;
+    }
+    this.notify();
+  }
+
+  public setSelectedPeriod(period: string): void {
+    this.ui.selectedPeriod = period;
+    if (period !== 'all') {
+      this.ui.budgetMonth = period;
+    }
+    this.notify();
+  }
+
+  public setBudgetMonth(monthKey: string): void {
+    this.ui.budgetMonth = monthKey;
+    this.notify();
+  }
+
+  public setPatternMode(mode: PatternMode): void {
+    if (this.ui.patternMode === mode) return;
+    this.ui.patternMode = mode;
+    this.notify();
+  }
+
+  public setCustomizingLayout(active: boolean): void {
+    if (this.ui.isCustomizingLayout === active) return;
+    this.ui.isCustomizingLayout = active;
+    this.notify();
+  }
+
+  public setSyncStatus(status: SyncStatusInfo): void {
+    this.ui.syncStatus = status;
+    this.notify();
+  }
+
+  // ---- Adaptive Keyword Learning ----
+
+  private learnKeywordFromTransaction(description: string, category: string): string | null {
+    if (shouldAutoCategorize(category)) return null;
+    const keyword = extractMerchantKeyword(description);
+    if (!keyword) return null;
+    const existing = this.state.keywordRules[keyword];
+    if (existing === category) return null;
+    this.state.keywordRules = {
+      ...this.state.keywordRules,
+      [keyword]: category,
+    };
+    return keyword;
+  }
+
+  // ---- Transactions CRUD ----
+
+  public addTransaction(
+    input: Omit<Transaction, 'id' | 'updatedAt'>
+  ): { transaction: Transaction; learnedKeyword: string | null } {
+    const now = new Date().toISOString();
+    const transaction: Transaction = {
+      id: createId('tx'),
+      date: input.date,
+      type: input.type,
+      category: input.category.trim() || (input.type === 'income' ? 'Other Income' : 'Other'),
+      description: input.description.trim() || 'Untitled Entry',
+      amount: roundMoney(Math.abs(input.amount)),
+      account: input.account.trim() || 'Checking',
+      notes: input.notes.trim(),
+      updatedAt: now,
+    };
+
+    this.state.transactions = [transaction, ...this.state.transactions].sort((a, b) =>
+      b.date.localeCompare(a.date)
+    );
+
+    const learnedKeyword = this.learnKeywordFromTransaction(
+      transaction.description,
+      transaction.category
+    );
+
+    this.persist();
+    this.reconcilePeriodSelection();
+    void this.cloudBridge?.upsertTransaction(transaction);
+    if (learnedKeyword) {
+      void this.cloudBridge?.pushConfig(this.state);
+    }
+    this.notify();
+    return { transaction, learnedKeyword };
+  }
+
+  public updateTransaction(
+    id: string,
+    patch: Omit<Transaction, 'id' | 'updatedAt'>
+  ): { transaction: Transaction | null; learnedKeyword: string | null } {
+    const idx = this.state.transactions.findIndex((t) => t.id === id);
+    if (idx === -1) return { transaction: null, learnedKeyword: null };
+
+    const updated: Transaction = {
+      id,
+      date: patch.date,
+      type: patch.type,
+      category: patch.category.trim() || (patch.type === 'income' ? 'Other Income' : 'Other'),
+      description: patch.description.trim() || 'Untitled Entry',
+      amount: roundMoney(Math.abs(patch.amount)),
+      account: patch.account.trim() || 'Checking',
+      notes: patch.notes.trim(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    const next = [...this.state.transactions];
+    next[idx] = updated;
+    next.sort((a, b) => b.date.localeCompare(a.date));
+    this.state.transactions = next;
+
+    const learnedKeyword = this.learnKeywordFromTransaction(
+      updated.description,
+      updated.category
+    );
+
+    this.persist();
+    this.reconcilePeriodSelection();
+    void this.cloudBridge?.upsertTransaction(updated);
+    if (learnedKeyword) {
+      void this.cloudBridge?.pushConfig(this.state);
+    }
+    this.notify();
+    return { transaction: updated, learnedKeyword };
+  }
+
+  public deleteTransaction(id: string): void {
+    const before = this.state.transactions.length;
+    this.state.transactions = this.state.transactions.filter((t) => t.id !== id);
+    if (this.state.transactions.length === before) return;
+
+    this.state.deletedIds = {
+      ...(this.state.deletedIds ?? {}),
+      [id]: new Date().toISOString(),
+    };
+    this.persist();
+    this.reconcilePeriodSelection();
+    void this.cloudBridge?.deleteTransaction(id);
+    this.notify();
+  }
+
+  public importCsvTransactions(
+    incoming: Omit<Transaction, 'id' | 'updatedAt'>[],
+    mode: 'merge' | 'replace'
+  ): CsvImportReport {
+    const now = new Date().toISOString();
+
+    if (mode === 'replace') {
+      const next: Transaction[] = incoming.map((row) => ({
+        ...row,
+        id: createId('tx'),
+        amount: roundMoney(Math.abs(row.amount)),
+        updatedAt: now,
+      }));
+      next.sort((a, b) => b.date.localeCompare(a.date));
+      this.state.transactions = next;
+      this.persist();
+      this.reconcilePeriodSelection();
+      void this.cloudBridge?.pushFullState(this.state);
+      this.notify();
+      return {
+        importedCount: next.length,
+        skippedDuplicates: 0,
+        mode: 'replace',
+      };
+    }
+
+    const fingerprints = new Set(
+      this.state.transactions.map((t) => computeTransactionFingerprint(t))
+    );
+    const added: Transaction[] = [];
+    let skippedDuplicates = 0;
+
+    for (const row of incoming) {
+      const normalized = {
+        ...row,
+        amount: roundMoney(Math.abs(row.amount)),
+      };
+      const fp = computeTransactionFingerprint(normalized);
+      if (fingerprints.has(fp)) {
+        skippedDuplicates += 1;
+        continue;
+      }
+      fingerprints.add(fp);
+      added.push({
+        ...normalized,
+        id: createId('tx'),
+        updatedAt: now,
+      });
+    }
+
+    if (added.length > 0) {
+      this.state.transactions = [...added, ...this.state.transactions].sort((a, b) =>
+        b.date.localeCompare(a.date)
+      );
+      this.persist();
+      this.reconcilePeriodSelection();
+      void this.cloudBridge?.pushFullState(this.state);
+      this.notify();
+    }
+
+    return {
+      importedCount: added.length,
+      skippedDuplicates,
+      mode: 'merge',
+    };
+  }
+
+  // ---- Monthly Category Budgets ----
+
+  public setCategoryBudget(category: string, limit: number): void {
+    const key = category.trim();
+    if (!key) return;
+    const rounded = roundMoney(Math.max(0, limit));
+    const next = { ...this.state.budgets };
+    if (rounded <= 0) {
+      delete next[key];
+    } else {
+      next[key] = rounded;
+    }
+    this.state.budgets = next;
+    this.persist();
+    void this.cloudBridge?.pushConfig(this.state);
+    this.notify();
+  }
+
+  // ---- Net Worth, Debt & Retirement Accounts ----
+
+  public addAccount(input: Omit<NetWorthAccount, 'id' | 'updatedAt'>): NetWorthAccount {
+    const account: NetWorthAccount = {
+      id: createId('nw'),
+      group: input.group,
+      subtype: input.subtype,
+      name: input.name.trim() || `${input.subtype} Account`,
+      balance: roundMoney(Math.max(0, input.balance)),
+      apr: Number.isFinite(input.apr) ? Number(input.apr.toFixed(2)) : 0,
+      limit: roundMoney(Math.max(0, input.limit)),
+      notes: input.notes.trim(),
+      updatedAt: new Date().toISOString(),
+    };
+    this.state.netWorthAccounts = [...this.state.netWorthAccounts, account];
+    this.persist();
+    void this.cloudBridge?.upsertAccount(account);
+    this.notify();
+    return account;
+  }
+
+  public updateAccount(
+    id: string,
+    patch: Omit<NetWorthAccount, 'id' | 'updatedAt'>
+  ): NetWorthAccount | null {
+    const idx = this.state.netWorthAccounts.findIndex((a) => a.id === id);
+    if (idx === -1) return null;
+
+    const updated: NetWorthAccount = {
+      id,
+      group: patch.group,
+      subtype: patch.subtype,
+      name: patch.name.trim() || `${patch.subtype} Account`,
+      balance: roundMoney(Math.max(0, patch.balance)),
+      apr: Number.isFinite(patch.apr) ? Number(patch.apr.toFixed(2)) : 0,
+      limit: roundMoney(Math.max(0, patch.limit)),
+      notes: patch.notes.trim(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    const next = [...this.state.netWorthAccounts];
+    next[idx] = updated;
+    this.state.netWorthAccounts = next;
+    this.persist();
+    void this.cloudBridge?.upsertAccount(updated);
+    this.notify();
+    return updated;
+  }
+
+  public deleteAccount(id: string): void {
+    const before = this.state.netWorthAccounts.length;
+    this.state.netWorthAccounts = this.state.netWorthAccounts.filter((a) => a.id !== id);
+    if (this.state.netWorthAccounts.length === before) return;
+
+    this.state.deletedIds = {
+      ...(this.state.deletedIds ?? {}),
+      [id]: new Date().toISOString(),
+    };
+    this.persist();
+    void this.cloudBridge?.deleteAccount(id);
+    this.notify();
+  }
+
+  // ---- Keyword Rules ----
+
+  public setKeywordRule(keyword: string, category: string): boolean {
+    const kw = keyword.trim().toLowerCase();
+    const cat = category.trim();
+    if (!kw || !cat) return false;
+    this.state.keywordRules = {
+      ...this.state.keywordRules,
+      [kw]: cat,
+    };
+    this.persist();
+    void this.cloudBridge?.pushConfig(this.state);
+    this.notify();
+    return true;
+  }
+
+  public deleteKeywordRule(keyword: string): void {
+    const kw = keyword.trim().toLowerCase();
+    if (!(kw in this.state.keywordRules)) return;
+    const next = { ...this.state.keywordRules };
+    delete next[kw];
+    this.state.keywordRules = next;
+    this.persist();
+    void this.cloudBridge?.pushConfig(this.state);
+    this.notify();
+  }
+
+  public resetDefaultKeywordRules(): void {
+    this.state.keywordRules = { ...DEFAULT_KEYWORD_RULES };
+    this.persist();
+    void this.cloudBridge?.pushConfig(this.state);
+    this.notify();
+  }
+
+  // ---- Overview Dashboard Layout Customizer ----
+
+  public swapDashboardSections(sourceId: DashboardSectionId, targetId: DashboardSectionId): void {
+    if (sourceId === targetId) return;
+    const next = this.state.dashboardLayout.map((s) => ({ ...s }));
+    const srcIdx = next.findIndex((s) => s.id === sourceId);
+    const dstIdx = next.findIndex((s) => s.id === targetId);
+    if (srcIdx === -1 || dstIdx === -1) return;
+
+    const temp = next[srcIdx]!;
+    next[srcIdx] = next[dstIdx]!;
+    next[dstIdx] = temp;
+
+    this.state.dashboardLayout = next;
+    this.persist();
+    void this.cloudBridge?.pushConfig(this.state);
+    this.notify();
+  }
+
+  public moveDashboardSection(id: DashboardSectionId, direction: 'up' | 'down'): void {
+    const next = this.state.dashboardLayout.map((s) => ({ ...s }));
+    const idx = next.findIndex((s) => s.id === id);
+    if (idx === -1) return;
+    const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (targetIdx < 0 || targetIdx >= next.length) return;
+
+    const temp = next[idx]!;
+    next[idx] = next[targetIdx]!;
+    next[targetIdx] = temp;
+
+    this.state.dashboardLayout = next;
+    this.persist();
+    void this.cloudBridge?.pushConfig(this.state);
+    this.notify();
+  }
+
+  public toggleDashboardSection(id: DashboardSectionId, visible: boolean): void {
+    this.state.dashboardLayout = this.state.dashboardLayout.map((s) =>
+      s.id === id ? { ...s, visible } : s
+    );
+    this.persist();
+    void this.cloudBridge?.pushConfig(this.state);
+    this.notify();
+  }
+
+  public resetDashboardLayout(): void {
+    this.state.dashboardLayout = DEFAULT_DASHBOARD_LAYOUT.map((s) => ({ ...s }));
+    this.persist();
+    void this.cloudBridge?.pushConfig(this.state);
+    this.notify();
+  }
+
+  // ---- Sync, Sample Data & Reset ----
+
+  public applySyncState(incoming: AppState, mode: 'merge' | 'replace'): MergeSummary {
+    if (mode === 'replace') {
+      this.state = {
+        ...incoming,
+        version: 2,
+        lastUpdated: new Date().toISOString(),
+      };
+      this.persist();
+      this.reconcilePeriodSelection();
+      void this.cloudBridge?.pushFullState(this.state);
+      this.notify();
+      return {
+        merged: this.state,
+        addedTransactions: incoming.transactions.length,
+        updatedTransactions: 0,
+        skippedDuplicates: 0,
+        mergedAccounts: incoming.netWorthAccounts.length,
+        mergedRules: Object.keys(incoming.keywordRules).length,
+      };
+    }
+
+    const summary = mergeAppStates(this.state, incoming);
+    this.state = summary.merged;
+    this.persist();
+    this.reconcilePeriodSelection();
+    void this.cloudBridge?.pushFullState(this.state);
+    this.notify();
+    return summary;
+  }
+
+  /**
+   * Used exclusively when Firebase Realtime snapshots arrive from another device.
+   */
+  public applyRemoteCloudSnapshot(remoteState: AppState): void {
+    this.state = remoteState;
+    saveStateToLocalStorage(this.state);
+    void saveStateToIndexedDb(this.state);
+    this.reconcilePeriodSelection();
+    this.notify();
+  }
+
+  public loadSampleData(): void {
+    this.state = createSampleState();
+    this.persist();
+    this.ui.selectedPeriod = '2026-12';
+    this.ui.budgetMonth = '2026-12';
+    void this.cloudBridge?.pushFullState(this.state);
+    this.notify();
+  }
+
+  public clearAllData(): void {
+    this.state = createEmptyState();
+    this.persist();
+    this.ui.selectedPeriod = 'all';
+    this.ui.budgetMonth = getTodayIso().slice(0, 7);
+    void this.cloudBridge?.pushFullState(this.state);
+    this.notify();
+  }
+}

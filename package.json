@@ -1,0 +1,26 @@
+{
+  "name": "antigravity-budget",
+  "private": true,
+  "version": "2.0.0",
+  "description": "Anti-Gravity Budget (墨絵 Budget & Sync) — Japanese Sumi-e personal finance, net worth & retirement tracker with smart CSV engine and cross-device sync",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "chart.js": "^4.4.7",
+    "firebase": "^11.1.0"
+  },
+  "devDependencies": {
+    "@vitest/coverage-v8": "^2.1.8",
+    "jsdom": "^25.0.1",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.6",
+    "vitest": "^2.1.8"
+  }
+}

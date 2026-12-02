@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <rect width="128" height="128" rx="24" fill="#F4F0E6"/>
+  <rect x="14" y="14" width="100" height="100" rx="14" fill="#B83B2A"/>
+  <rect x="21" y="21" width="86" height="86" rx="9" fill="none" stroke="#FBF9F3" stroke-width="3.5" opacity="0.88"/>
+  <text x="64" y="84" text-anchor="middle" fill="#FBF9F3" font-family="'Noto Serif JP', 'Shippori Mincho', Georgia, serif" font-size="60" font-weight="700">墨</text>
+</svg>

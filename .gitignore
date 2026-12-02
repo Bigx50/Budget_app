@@ -1,0 +1,17 @@
+# Dependencies & builds
+node_modules/
+dist/
+dist-ssr/
+coverage/
+
+# Environment variables (keep Firebase secrets out of git)
+.env
+.env.local
+.env.*.local
+
+# Editor & OS files
+.DS_Store
+Thumbs.db
+*.log
+.vscode/*
+!.vscode/extensions.json

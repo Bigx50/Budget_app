@@ -1,0 +1,242 @@
+import { describe, expect, it } from 'vitest';
+import type { NetWorthAccount, Transaction } from '../src/types';
+import {
+  computeBudgetStats,
+  computeCreditUtilization,
+  computeNetWorthSummary,
+  computePeriodSummary,
+  computeSmartInsights,
+  computeSpendingPatterns,
+} from '../src/utils/calculations';
+
+describe('financial calculations & zero-denominator guards', () => {
+  it('guards zero income cleanly without NaN or Infinity', () => {
+    const expensesOnly: Transaction[] = [
+      {
+        id: '1',
+        date: '2026-12-01',
+        type: 'expense',
+        category: 'Groceries',
+        description: 'Market',
+        amount: 55.25,
+        account: 'Card',
+        notes: '',
+      },
+    ];
+    const summary = computePeriodSummary(expensesOnly);
+    expect(summary.totalIncome).toBe(0);
+    expect(summary.totalExpenses).toBe(55.25);
+    expect(summary.netCashFlow).toBe(-55.25);
+    expect(summary.savingsRatePct).toBe(0);
+    expect(summary.expenseOfIncomePct).toBe(0);
+  });
+
+  it('computes net cash flow and savings rate accurately', () => {
+    const txs: Transaction[] = [
+      {
+        id: '1',
+        date: '2026-12-01',
+        type: 'income',
+        category: 'Salary',
+        description: 'Payroll',
+        amount: 4000,
+        account: 'Checking',
+        notes: '',
+      },
+      {
+        id: '2',
+        date: '2026-12-02',
+        type: 'expense',
+        category: 'Housing',
+        description: 'Rent',
+        amount: 1600,
+        account: 'Checking',
+        notes: '',
+      },
+      {
+        id: '3',
+        date: '2026-12-05',
+        type: 'expense',
+        category: 'Dining',
+        description: 'Ramen',
+        amount: 400,
+        account: 'Card',
+        notes: '',
+      },
+    ];
+    const summary = computePeriodSummary(txs);
+    expect(summary.totalIncome).toBe(4000);
+    expect(summary.totalExpenses).toBe(2000);
+    expect(summary.netCashFlow).toBe(2000);
+    expect(summary.savingsRatePct).toBe(50);
+    expect(summary.expenseOfIncomePct).toBe(50);
+  });
+
+  it('computes Net Worth, Retirement Total (401k + Roth + Traditional + Fund), Debt-to-Asset, and Credit Utilization', () => {
+    const accounts: NetWorthAccount[] = [
+      {
+        id: 'a1',
+        group: 'asset',
+        subtype: '401(k)',
+        name: 'Employer 401(k)',
+        balance: 48500,
+        apr: 7.2,
+        limit: 0,
+        notes: '',
+      },
+      {
+        id: 'a2',
+        group: 'asset',
+        subtype: 'Roth IRA',
+        name: 'Roth',
+        balance: 20000.5,
+        apr: 7.5,
+        limit: 0,
+        notes: '',
+      },
+      {
+        id: 'a3',
+        group: 'asset',
+        subtype: 'Retirement Fund',
+        name: 'Rollover',
+        balance: 10000,
+        apr: 6.5,
+        limit: 0,
+        notes: '',
+      },
+      {
+        id: 'a4',
+        group: 'asset',
+        subtype: 'Traditional IRA',
+        name: 'Trad IRA',
+        balance: 1500,
+        apr: 6.0,
+        limit: 0,
+        notes: '',
+      },
+      {
+        id: 'a5',
+        group: 'asset',
+        subtype: 'Checking / Cash',
+        name: 'Checking',
+        balance: 20000,
+        apr: 0.1,
+        limit: 0,
+        notes: '',
+      },
+      {
+        id: 'l1',
+        group: 'liability',
+        subtype: 'Credit Card',
+        name: 'Rewards Card',
+        balance: 2000,
+        apr: 21.99,
+        limit: 8000,
+        notes: '',
+      },
+      {
+        id: 'l2',
+        group: 'liability',
+        subtype: 'Auto Loan',
+        name: 'Car Loan',
+        balance: 8000,
+        apr: 4.5,
+        limit: 0,
+        notes: '',
+      },
+    ];
+
+    const nw = computeNetWorthSummary(accounts);
+    expect(nw.totalAssets).toBe(100000.5);
+    expect(nw.totalLiabilities).toBe(10000);
+    expect(nw.netWorth).toBe(90000.5);
+    expect(nw.retirementTotal).toBe(80000.5);
+    expect(nw.debtToAssetRatioPct).toBe(10);
+
+    expect(computeCreditUtilization(accounts[5]!)).toBe(25);
+    expect(computeCreditUtilization(accounts[6]!)).toBeNull();
+    expect(computeNetWorthSummary([]).debtToAssetRatioPct).toBeNull();
+  });
+
+  it('classifies monthly category budgets into On Track, Near Limit, and Over Budget', () => {
+    const txs: Transaction[] = [
+      {
+        id: '1',
+        date: '2026-12-01',
+        type: 'expense',
+        category: 'Groceries',
+        description: 'TJ',
+        amount: 300,
+        account: 'Card',
+        notes: '',
+      },
+      {
+        id: '2',
+        date: '2026-12-02',
+        type: 'expense',
+        category: 'Dining',
+        description: 'Sushi',
+        amount: 255,
+        account: 'Card',
+        notes: '',
+      },
+      {
+        id: '3',
+        date: '2026-12-03',
+        type: 'expense',
+        category: 'Shopping',
+        description: 'Coat',
+        amount: 240,
+        account: 'Card',
+        notes: '',
+      },
+    ];
+    const budgets = { Groceries: 500, Dining: 300, Shopping: 200 };
+    const stats = computeBudgetStats(txs, budgets, ['Groceries', 'Dining', 'Shopping']);
+
+    expect(stats.onTrackCount).toBe(1);
+    expect(stats.nearLimitCount).toBe(1);
+    expect(stats.overBudgetCount).toBe(1);
+    expect(stats.totalLimit).toBe(1000);
+    expect(stats.totalSpent).toBe(795);
+    expect(stats.totalRemaining).toBe(205);
+
+    const insights = computeSmartInsights(txs, txs, budgets);
+    expect(insights.topCategory?.category).toBe('Groceries');
+    expect(insights.budgetHealth.tone).toBe('danger');
+    expect(insights.budgetHealth.kaomoji).toBe('(╥﹏╥)');
+  });
+
+  it('distinguishes weekday vs weekend spending patterns', () => {
+    const txs: Transaction[] = [
+      {
+        id: '1',
+        date: '2026-12-05', // Saturday
+        type: 'expense',
+        category: 'Dining',
+        description: 'Dinner',
+        amount: 120,
+        account: 'Card',
+        notes: '',
+      },
+      {
+        id: '2',
+        date: '2026-12-07', // Monday
+        type: 'expense',
+        category: 'Groceries',
+        description: 'Shop',
+        amount: 45,
+        account: 'Card',
+        notes: '',
+      },
+    ];
+    const { byWeekday, dailyTrend } = computeSpendingPatterns(txs);
+    const sat = byWeekday.find((d) => d.fullName === 'Saturday');
+    const mon = byWeekday.find((d) => d.fullName === 'Monday');
+    expect(sat?.isWeekend).toBe(true);
+    expect(sat?.amount).toBe(120);
+    expect(mon?.isWeekend).toBe(false);
+    expect(mon?.amount).toBe(45);
+    expect(dailyTrend).toHaveLength(2);
+  });
+});
