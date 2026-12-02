@@ -458,7 +458,7 @@ export async function buildFinancialExcelBuffer(
       'Total Assets',
       nwSummary.totalAssets,
       CURRENCY_FMT,
-      `${nwSummary.assetCount} asset accounts`,
+      `${nwSummary.assetCount} accts • Cash: ${formatCurrency(nwSummary.cashTotal)}`,
       ARGB.pine,
     ],
     [

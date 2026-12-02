@@ -54,7 +54,7 @@ function renderNetWorthSnapshotSection(store: AppStore): string {
         <div class="snapshot-tile">
           <div class="snapshot-tile__label">Total Assets</div>
           <div class="snapshot-tile__value money tone-pine">${formatCurrency(nw.totalAssets)}</div>
-          <div class="snapshot-tile__sub">${nw.assetCount} ${nw.assetCount === 1 ? 'account' : 'accounts'}</div>
+          <div class="snapshot-tile__sub">Cash: <strong class="money">${formatCurrency(nw.cashTotal)}</strong> • ${nw.assetCount} ${nw.assetCount === 1 ? 'acct' : 'accts'}</div>
         </div>
         <div class="snapshot-tile">
           <div class="snapshot-tile__label">Loans &amp; Credit Cards</div>

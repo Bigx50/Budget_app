@@ -58,7 +58,7 @@ const NAV_ITEMS: readonly NavSpec[] = [
     label: 'Net Worth',
     mobileLabel: 'Wealth',
     title: 'Net Worth & Retirement',
-    subtitle: '401(k), Roth IRA, retirement funds, loans, and credit utilization',
+    subtitle: 'Checking, Savings, 401(k), Roth IRA, retirement funds, loans, and credit utilization',
     iconSvg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>`,
   },
   {

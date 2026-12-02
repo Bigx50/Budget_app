@@ -1,4 +1,4 @@
-import { RETIREMENT_SUBTYPES } from '../constants';
+import { CHECKING_SUBTYPES, RETIREMENT_SUBTYPES, SAVINGS_SUBTYPES } from '../constants';
 import type { NetWorthAccount, Transaction } from '../types';
 import { fromCents, roundMoney, sumMoney, toCents } from './currency';
 import { getMonthKey, getWeekdayIndex, WEEKDAY_FULL_NAMES, WEEKDAY_LABELS } from './date';
@@ -18,6 +18,9 @@ export interface NetWorthSummary {
   totalLiabilities: number;
   netWorth: number;
   retirementTotal: number;
+  checkingTotal: number;
+  savingsTotal: number;
+  cashTotal: number;
   assetCount: number;
   liabilityCount: number;
   debtToAssetRatioPct: number | null;
@@ -160,6 +163,8 @@ export function computeNetWorthSummary(accounts: readonly NetWorthAccount[]): Ne
   let assetCents = 0;
   let liabilityCents = 0;
   let retirementCents = 0;
+  let checkingCents = 0;
+  let savingsCents = 0;
   let assetCount = 0;
   let liabilityCount = 0;
   const subtypeMap = new Map<string, number>();
@@ -172,6 +177,12 @@ export function computeNetWorthSummary(accounts: readonly NetWorthAccount[]): Ne
       if (RETIREMENT_SUBTYPES.has(acc.subtype)) {
         retirementCents += cents;
       }
+      if (CHECKING_SUBTYPES.has(acc.subtype)) {
+        checkingCents += cents;
+      }
+      if (SAVINGS_SUBTYPES.has(acc.subtype)) {
+        savingsCents += cents;
+      }
       subtypeMap.set(acc.subtype, (subtypeMap.get(acc.subtype) ?? 0) + cents);
     } else {
       liabilityCents += cents;
@@ -183,6 +194,9 @@ export function computeNetWorthSummary(accounts: readonly NetWorthAccount[]): Ne
   const totalLiabilities = fromCents(liabilityCents);
   const netWorth = fromCents(assetCents - liabilityCents);
   const retirementTotal = fromCents(retirementCents);
+  const checkingTotal = fromCents(checkingCents);
+  const savingsTotal = fromCents(savingsCents);
+  const cashTotal = fromCents(checkingCents + savingsCents);
 
   // Zero-denominator guard: Debt-to-Asset ratio is undefined (null -> "—") when totalAssets is $0.00
   const debtToAssetRatioPct =
@@ -202,6 +216,9 @@ export function computeNetWorthSummary(accounts: readonly NetWorthAccount[]): Ne
     totalLiabilities,
     netWorth,
     retirementTotal,
+    checkingTotal,
+    savingsTotal,
+    cashTotal,
     assetCount,
     liabilityCount,
     debtToAssetRatioPct,

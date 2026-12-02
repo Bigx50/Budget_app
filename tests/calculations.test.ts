@@ -154,7 +154,39 @@ describe('financial calculations & zero-denominator guards', () => {
     expect(nw.totalLiabilities).toBe(10000);
     expect(nw.netWorth).toBe(90000.5);
     expect(nw.retirementTotal).toBe(80000.5);
+    expect(nw.checkingTotal).toBe(20000);
+    expect(nw.savingsTotal).toBe(0);
+    expect(nw.cashTotal).toBe(20000);
     expect(nw.debtToAssetRatioPct).toBe(10);
+
+    // Explicit Checking + Savings accounts roll up cleanly
+    const cashNw = computeNetWorthSummary([
+      {
+        id: 'c1',
+        group: 'asset',
+        subtype: 'Checking',
+        name: 'Current Checking',
+        balance: 3250.4,
+        apr: 0,
+        limit: 0,
+        notes: '',
+      },
+      {
+        id: 's1',
+        group: 'asset',
+        subtype: 'Savings',
+        name: 'Current Savings',
+        balance: 11749.6,
+        apr: 4.25,
+        limit: 0,
+        notes: '',
+      },
+    ]);
+    expect(cashNw.checkingTotal).toBe(3250.4);
+    expect(cashNw.savingsTotal).toBe(11749.6);
+    expect(cashNw.cashTotal).toBe(15000);
+    expect(cashNw.totalAssets).toBe(15000);
+    expect(cashNw.netWorth).toBe(15000);
 
     expect(computeCreditUtilization(accounts[5]!)).toBe(25);
     expect(computeCreditUtilization(accounts[6]!)).toBeNull();

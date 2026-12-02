@@ -731,6 +731,49 @@
   background: var(--washi-surface);
 }
 
+.cash-account-tile {
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-hairline);
+  background: var(--washi-base);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.cash-account-tile__top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.cash-account-tile__label {
+  font-weight: 600;
+  font-size: 0.94rem;
+  color: var(--sumi-dark);
+}
+
+.cash-account-tile__sub {
+  font-size: 0.78rem;
+  color: var(--sumi-light);
+  margin-top: 2px;
+}
+
+.cash-account-tile__val {
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.cash-account-tile__form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 /* ==========================================================================
    Monthly Category Budgets
    ========================================================================== */

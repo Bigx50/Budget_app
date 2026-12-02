@@ -4,8 +4,10 @@ import {
 } from '../charts/chartFactory';
 import {
   ASSET_SUBTYPES,
+  CHECKING_SUBTYPES,
   LIABILITY_SUBTYPES,
   RETIREMENT_SUBTYPES,
+  SAVINGS_SUBTYPES,
   SUMIE_CHART_COLORS,
 } from '../constants';
 import type { AppStore } from '../state/store';
@@ -40,16 +42,19 @@ function buildSubtypeOptions(group: AccountGroup, selected?: string): string {
 export function openAccountModal(
   store: AppStore,
   existing?: NetWorthAccount,
-  defaultGroup: AccountGroup = 'asset'
+  defaultGroup: AccountGroup = 'asset',
+  defaultSubtype?: AccountSubtype
 ): void {
   const isEdit = Boolean(existing);
   const initialGroup: AccountGroup = existing?.group ?? defaultGroup;
   const initialSubtype: AccountSubtype =
-    existing?.subtype ?? (initialGroup === 'asset' ? '401(k)' : 'Credit Card');
+    existing?.subtype ??
+    defaultSubtype ??
+    (initialGroup === 'asset' ? 'Checking' : 'Credit Card');
 
   openModal({
     title: isEdit ? 'Edit Account' : 'Add Net Worth Account',
-    subtitle: 'Track 401(k), Roth IRA, retirement funds, brokerage, savings, loans, and credit cards.',
+    subtitle: 'Track Checking, Savings, 401(k), Roth IRA, brokerage, loans, and credit cards.',
     width: 'md',
     bodyHtml: `
       <form id="nw-modal-form" class="form-grid" novalidate>
@@ -341,6 +346,11 @@ export function renderNetWorthView(container: HTMLElement, store: AppStore): voi
     .filter((a) => a.group === 'liability')
     .sort((a, b) => b.balance - a.balance);
 
+  const checkingAccounts = assets.filter((a) => CHECKING_SUBTYPES.has(a.subtype));
+  const savingsAccounts = assets.filter((a) => SAVINGS_SUBTYPES.has(a.subtype));
+  const primaryChecking = checkingAccounts.length === 1 ? checkingAccounts[0] : undefined;
+  const primarySavings = savingsAccounts.length === 1 ? savingsAccounts[0] : undefined;
+
   const allocLegendHtml = summary.assetAllocation
     .map(
       (item, idx) => `
@@ -364,7 +374,7 @@ export function renderNetWorthView(container: HTMLElement, store: AppStore): voi
     <div class="view-stack">
       <div class="overview-toolbar">
         <div class="overview-toolbar__meta">
-          <span class="badge badge--indigo">401(k) • Roth IRA • Retirement Funds • Debt</span>
+          <span class="badge badge--indigo">Checking • Savings • 401(k) • Roth IRA • Debt</span>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button type="button" class="btn btn--pine btn--sm" id="btn-add-asset">+ Add Asset / Retirement</button>
@@ -393,7 +403,7 @@ export function renderNetWorthView(container: HTMLElement, store: AppStore): voi
           <div class="kpi-value money tone-pine">${formatCurrency(summary.totalAssets)}</div>
           <div class="kpi-sub">${summary.assetCount} asset ${
             summary.assetCount === 1 ? 'account' : 'accounts'
-          }</div>
+          } • Cash: <strong class="money">${formatCurrency(summary.cashTotal)}</strong></div>
         </article>
 
         <article class="kpi-card">
@@ -403,6 +413,119 @@ export function renderNetWorthView(container: HTMLElement, store: AppStore): voi
             summary.debtToAssetRatioPct
           )}</strong></div>
         </article>
+      </div>
+
+      <!-- Current Checking & Savings Cash Accounts -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Current Checking &amp; Savings</h2>
+            <p class="card-subtitle">Track live liquid cash balances — automatically included in Total Assets &amp; Net Worth</p>
+          </div>
+          <span class="badge badge--pine">
+            Liquid Cash: <strong class="money" style="margin-left:4px;">${formatCurrency(summary.cashTotal)}</strong>
+          </span>
+        </div>
+
+        <div class="two-col-even">
+          <!-- Current Checking Account -->
+          <div class="cash-account-tile">
+            <div class="cash-account-tile__top">
+              <div>
+                <div class="cash-account-tile__label">🏦 Current Checking Account</div>
+                <div class="cash-account-tile__sub">
+                  ${
+                    checkingAccounts.length === 0
+                      ? 'Enter your current balance below to start tracking'
+                      : checkingAccounts.length === 1
+                        ? `${escapeHtml(primaryChecking!.name)} (${escapeHtml(primaryChecking!.subtype)})`
+                        : `${checkingAccounts.length} checking accounts combined`
+                  }
+                </div>
+              </div>
+              <div class="cash-account-tile__val money tone-pine">${formatCurrency(summary.checkingTotal)}</div>
+            </div>
+            ${
+              checkingAccounts.length <= 1
+                ? `<form id="quick-checking-form" class="cash-account-tile__form">
+                     <div class="money-input-wrap" style="flex:1 1 130px;">
+                       <span class="currency-prefix">$</span>
+                       <input
+                         type="number"
+                         id="quick-checking-balance"
+                         class="input"
+                         data-money="true"
+                         step="0.01"
+                         min="0"
+                         placeholder="0.00"
+                         value="${primaryChecking ? formatInputAmount(primaryChecking.balance) : ''}"
+                         aria-label="Current Checking balance"
+                       />
+                     </div>
+                     <button type="submit" class="btn btn--pine btn--sm" id="btn-save-checking">
+                       ${primaryChecking ? 'Update' : 'Save'}
+                     </button>
+                     <button type="button" class="btn btn--ghost btn--sm" id="btn-modal-checking">
+                       ${primaryChecking ? 'Details' : '+ Custom'}
+                     </button>
+                   </form>`
+                : `<div class="cash-account-tile__form">
+                     <button type="button" class="btn btn--secondary btn--sm" id="btn-modal-checking">
+                       + Add Checking Account
+                     </button>
+                   </div>`
+            }
+          </div>
+
+          <!-- Current Savings Account -->
+          <div class="cash-account-tile">
+            <div class="cash-account-tile__top">
+              <div>
+                <div class="cash-account-tile__label">💰 Current Savings Account</div>
+                <div class="cash-account-tile__sub">
+                  ${
+                    savingsAccounts.length === 0
+                      ? 'Enter your current balance below to start tracking'
+                      : savingsAccounts.length === 1
+                        ? `${escapeHtml(primarySavings!.name)} (${escapeHtml(primarySavings!.subtype)})`
+                        : `${savingsAccounts.length} savings accounts combined`
+                  }
+                </div>
+              </div>
+              <div class="cash-account-tile__val money tone-pine">${formatCurrency(summary.savingsTotal)}</div>
+            </div>
+            ${
+              savingsAccounts.length <= 1
+                ? `<form id="quick-savings-form" class="cash-account-tile__form">
+                     <div class="money-input-wrap" style="flex:1 1 130px;">
+                       <span class="currency-prefix">$</span>
+                       <input
+                         type="number"
+                         id="quick-savings-balance"
+                         class="input"
+                         data-money="true"
+                         step="0.01"
+                         min="0"
+                         placeholder="0.00"
+                         value="${primarySavings ? formatInputAmount(primarySavings.balance) : ''}"
+                         aria-label="Current Savings balance"
+                       />
+                     </div>
+                     <button type="submit" class="btn btn--pine btn--sm" id="btn-save-savings">
+                       ${primarySavings ? 'Update' : 'Save'}
+                     </button>
+                     <button type="button" class="btn btn--ghost btn--sm" id="btn-modal-savings">
+                       ${primarySavings ? 'Details' : '+ Custom'}
+                     </button>
+                   </form>`
+                : `<div class="cash-account-tile__form">
+                     <button type="button" class="btn btn--secondary btn--sm" id="btn-modal-savings">
+                       + Add Savings Account
+                     </button>
+                   </div>`
+            }
+          </div>
+        </div>
       </div>
 
       <!-- Visualizations -->
@@ -441,7 +564,7 @@ export function renderNetWorthView(container: HTMLElement, store: AppStore): voi
                  </div>`
               : `<div class="empty-state">
                    <div class="empty-state__kaomoji kaomoji">(・_・;)</div>
-                   <p class="empty-state__desc">Add 401(k), Roth IRA, brokerage, or savings accounts to view allocation.</p>
+                   <p class="empty-state__desc">Add Checking, Savings, 401(k), Roth IRA, or brokerage accounts to view allocation.</p>
                  </div>`
           }
         </div>
@@ -452,7 +575,7 @@ export function renderNetWorthView(container: HTMLElement, store: AppStore): voi
         <div class="card">
           <div class="card-header">
             <div>
-              <h2 class="card-title">Assets &amp; Retirement</h2>
+              <h2 class="card-title">Assets, Cash &amp; Retirement</h2>
               <p class="card-subtitle">${assets.length} ${
                 assets.length === 1 ? 'account' : 'accounts'
               } • <strong class="money tone-pine">${formatCurrency(summary.totalAssets)}</strong></p>
@@ -464,7 +587,7 @@ export function renderNetWorthView(container: HTMLElement, store: AppStore): voi
               ? `<div class="accounts-list">${assets.map(renderAccountCard).join('')}</div>`
               : `<div class="empty-state">
                    <div class="empty-state__kaomoji kaomoji">(・_・;)</div>
-                   <p class="empty-state__desc">No assets tracked yet. Add a 401(k), Roth IRA, brokerage, or savings account.</p>
+                   <p class="empty-state__desc">No assets tracked yet. Set your Checking &amp; Savings above or add a 401(k), Roth IRA, or brokerage account.</p>
                  </div>`
           }
         </div>
@@ -494,15 +617,89 @@ export function renderNetWorthView(container: HTMLElement, store: AppStore): voi
     </div>
   `;
 
+  // Wire Quick Checking & Savings inline forms
+  const bindQuickCashForm = (
+    formId: string,
+    inputId: string,
+    existingAcc: NetWorthAccount | undefined,
+    subtype: 'Checking' | 'Savings',
+    defaultName: string
+  ): void => {
+    const form = container.querySelector<HTMLFormElement>(formId);
+    const input = container.querySelector<HTMLInputElement>(inputId);
+    input?.addEventListener('blur', () => {
+      if (input.value.trim() !== '') {
+        input.value = formatInputAmount(input.value);
+      }
+    });
+    form?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const parsed = parseCurrencyString(input?.value ?? '');
+      if (parsed === null || parsed < 0) {
+        showToast(`Enter a valid ${subtype} balance ($0.00 or greater).`, 'warning');
+        return;
+      }
+      if (existingAcc) {
+        store.updateAccount(existingAcc.id, {
+          ...existingAcc,
+          balance: parsed,
+        });
+        showToast(`Updated ${existingAcc.name} to ${formatCurrency(parsed)} (*^▽^*)`, 'success');
+      } else {
+        store.addAccount({
+          group: 'asset',
+          subtype,
+          name: defaultName,
+          balance: parsed,
+          apr: 0,
+          limit: 0,
+          notes: '',
+        });
+        showToast(`Saved ${defaultName} (${formatCurrency(parsed)}) (ﾉ◕ヮ◕)ﾉ*:･ﾟ✧`, 'success');
+      }
+    });
+  };
+
+  bindQuickCashForm(
+    '#quick-checking-form',
+    '#quick-checking-balance',
+    primaryChecking,
+    'Checking',
+    'Current Checking'
+  );
+  bindQuickCashForm(
+    '#quick-savings-form',
+    '#quick-savings-balance',
+    primarySavings,
+    'Savings',
+    'Current Savings'
+  );
+
+  container.querySelector('#btn-modal-checking')?.addEventListener('click', () => {
+    if (primaryChecking) {
+      openAccountModal(store, primaryChecking);
+    } else {
+      openAccountModal(store, undefined, 'asset', 'Checking');
+    }
+  });
+  container.querySelector('#btn-modal-savings')?.addEventListener('click', () => {
+    if (primarySavings) {
+      openAccountModal(store, primarySavings);
+    } else {
+      openAccountModal(store, undefined, 'asset', 'Savings');
+    }
+  });
+
   container.querySelector('#btn-add-asset')?.addEventListener('click', () => {
-    openAccountModal(store, undefined, 'asset');
+    openAccountModal(store, undefined, 'asset', '401(k)');
   });
   container.querySelector('#btn-add-liability')?.addEventListener('click', () => {
-    openAccountModal(store, undefined, 'liability');
+    openAccountModal(store, undefined, 'liability', 'Credit Card');
   });
   container.querySelectorAll<HTMLElement>('[data-quick-add]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      openAccountModal(store, undefined, (btn.dataset.quickAdd as AccountGroup) ?? 'asset');
+      const grp = (btn.dataset.quickAdd as AccountGroup) ?? 'asset';
+      openAccountModal(store, undefined, grp, grp === 'asset' ? 'Checking' : 'Credit Card');
     });
   });
 

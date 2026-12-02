@@ -3,13 +3,15 @@ export type TransactionType = 'expense' | 'income';
 export type AccountGroup = 'asset' | 'liability';
 
 export type AssetSubtype =
+  | 'Checking'
+  | 'Savings'
+  | 'High-Yield Savings'
+  | 'Checking / Cash'
   | '401(k)'
   | 'Roth IRA'
   | 'Retirement Fund'
   | 'Traditional IRA'
   | 'Brokerage'
-  | 'High-Yield Savings'
-  | 'Checking / Cash'
   | 'Other Asset';
 
 export type LiabilitySubtype =

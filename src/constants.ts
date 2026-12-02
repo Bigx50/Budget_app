@@ -145,13 +145,15 @@ export function getCategoriesByType(
 }
 
 export const ASSET_SUBTYPES: readonly AssetSubtype[] = [
+  'Checking',
+  'Savings',
+  'High-Yield Savings',
+  'Checking / Cash',
   '401(k)',
   'Roth IRA',
   'Retirement Fund',
   'Traditional IRA',
   'Brokerage',
-  'High-Yield Savings',
-  'Checking / Cash',
   'Other Asset',
 ];
 
@@ -163,6 +165,16 @@ export const LIABILITY_SUBTYPES: readonly LiabilitySubtype[] = [
   'Personal Loan',
   'Other Loan',
 ];
+
+export const CHECKING_SUBTYPES: ReadonlySet<string> = new Set<AssetSubtype>([
+  'Checking',
+  'Checking / Cash',
+]);
+
+export const SAVINGS_SUBTYPES: ReadonlySet<string> = new Set<AssetSubtype>([
+  'Savings',
+  'High-Yield Savings',
+]);
 
 export const RETIREMENT_SUBTYPES: ReadonlySet<string> = new Set<AssetSubtype>([
   '401(k)',
