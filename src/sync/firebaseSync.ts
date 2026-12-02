@@ -157,6 +157,7 @@ export class FirebaseSyncEngine {
   private accReady = false;
   private metaReady = false;
   private isApplyingRemote = false;
+  private isPushingFullState = false;
 
   constructor(callbacks: FirebaseSyncCallbacks) {
     this.callbacks = callbacks;
@@ -444,7 +445,8 @@ export class FirebaseSyncEngine {
 
     const emitAssembled = (): void => {
       // Barrier: never overwrite local ledger before all 3 initial collection snapshots have delivered
-      if (!this.txReady || !this.accReady || !this.metaReady) return;
+      // or while a multi-batch local write/reset is committing to Firestore
+      if (!this.txReady || !this.accReady || !this.metaReady || this.isPushingFullState) return;
 
       const fallback = this.callbacks.getLocalState();
       const meta = this.remoteMeta ?? {
@@ -567,6 +569,39 @@ export class FirebaseSyncEngine {
     this.touchSyncTimestamp();
   }
 
+  /**
+   * Efficiently upserts only modified transactions in chunked 400-doc Firestore batches
+   * (used by Apply Adaptive Keyword Rules and Bulk Deposit Reclassification).
+   */
+  public async upsertTransactionsBatch(txs: readonly Transaction[]): Promise<void> {
+    if (this.isApplyingRemote || !this.currentUser || !this.db || txs.length === 0) return;
+    const uid = this.currentUser.uid;
+    this.isPushingFullState = true;
+    try {
+      let batch = writeBatch(this.db);
+      let opCount = 0;
+
+      const flushIfNeeded = async (force = false): Promise<void> => {
+        if ((opCount >= 400 || force) && opCount > 0 && this.db) {
+          await batch.commit();
+          batch = writeBatch(this.db);
+          opCount = 0;
+        }
+      };
+
+      for (const tx of txs) {
+        batch.set(doc(this.db, 'users', uid, 'transactions', tx.id), tx, { merge: true });
+        opCount += 1;
+        await flushIfNeeded();
+      }
+
+      await flushIfNeeded(true);
+      this.touchSyncTimestamp();
+    } finally {
+      this.isPushingFullState = false;
+    }
+  }
+
   public async deleteTransaction(id: string): Promise<void> {
     if (this.isApplyingRemote || !this.currentUser || !this.db) return;
     await deleteDoc(doc(this.db, 'users', this.currentUser.uid, 'transactions', id));
@@ -610,71 +645,75 @@ export class FirebaseSyncEngine {
   }
 
   /**
-   * Synchronizes a complete AppState snapshot (used on CSV Replace, Sample Load, or Reconcile).
+   * Synchronizes a complete AppState snapshot (used on CSV Replace, Sample Load, Reset, or Reconcile).
    */
   public async pushFullState(state: AppState): Promise<void> {
     if (this.isApplyingRemote || !this.currentUser || !this.db) return;
     const uid = this.currentUser.uid;
+    this.isPushingFullState = true;
+    try {
+      const [existingTx, existingAcc] = await Promise.all([
+        getDocs(collection(this.db, 'users', uid, 'transactions')),
+        getDocs(collection(this.db, 'users', uid, 'netWorthAccounts')),
+      ]);
 
-    const [existingTx, existingAcc] = await Promise.all([
-      getDocs(collection(this.db, 'users', uid, 'transactions')),
-      getDocs(collection(this.db, 'users', uid, 'netWorthAccounts')),
-    ]);
+      const keepTxIds = new Set(state.transactions.map((t) => t.id));
+      const keepAccIds = new Set(state.netWorthAccounts.map((a) => a.id));
 
-    const keepTxIds = new Set(state.transactions.map((t) => t.id));
-    const keepAccIds = new Set(state.netWorthAccounts.map((a) => a.id));
+      let batch = writeBatch(this.db);
+      let opCount = 0;
 
-    let batch = writeBatch(this.db);
-    let opCount = 0;
+      const flushIfNeeded = async (force = false): Promise<void> => {
+        if ((opCount >= 400 || force) && opCount > 0 && this.db) {
+          await batch.commit();
+          batch = writeBatch(this.db);
+          opCount = 0;
+        }
+      };
 
-    const flushIfNeeded = async (force = false): Promise<void> => {
-      if ((opCount >= 400 || force) && opCount > 0 && this.db) {
-        await batch.commit();
-        batch = writeBatch(this.db);
-        opCount = 0;
+      for (const d of existingTx.docs) {
+        if (!keepTxIds.has(d.id)) {
+          batch.delete(d.ref);
+          opCount += 1;
+          await flushIfNeeded();
+        }
       }
-    };
+      for (const d of existingAcc.docs) {
+        if (!keepAccIds.has(d.id)) {
+          batch.delete(d.ref);
+          opCount += 1;
+          await flushIfNeeded();
+        }
+      }
 
-    for (const d of existingTx.docs) {
-      if (!keepTxIds.has(d.id)) {
-        batch.delete(d.ref);
+      for (const tx of state.transactions) {
+        batch.set(doc(this.db, 'users', uid, 'transactions', tx.id), tx);
         opCount += 1;
         await flushIfNeeded();
       }
-    }
-    for (const d of existingAcc.docs) {
-      if (!keepAccIds.has(d.id)) {
-        batch.delete(d.ref);
+
+      for (const acc of state.netWorthAccounts) {
+        batch.set(doc(this.db, 'users', uid, 'netWorthAccounts', acc.id), acc);
         opCount += 1;
         await flushIfNeeded();
       }
-    }
 
-    for (const tx of state.transactions) {
-      batch.set(doc(this.db, 'users', uid, 'transactions', tx.id), tx);
+      batch.set(doc(this.db, 'users', uid, 'meta', 'config'), {
+        version: 2,
+        budgets: state.budgets,
+        keywordRules: state.keywordRules,
+        dashboardLayout: state.dashboardLayout,
+        categories: state.categories,
+        deletedIds: state.deletedIds ?? {},
+        lastUpdated: state.lastUpdated,
+      });
       opCount += 1;
-      await flushIfNeeded();
+
+      await flushIfNeeded(true);
+      this.touchSyncTimestamp();
+    } finally {
+      this.isPushingFullState = false;
     }
-
-    for (const acc of state.netWorthAccounts) {
-      batch.set(doc(this.db, 'users', uid, 'netWorthAccounts', acc.id), acc);
-      opCount += 1;
-      await flushIfNeeded();
-    }
-
-    batch.set(doc(this.db, 'users', uid, 'meta', 'config'), {
-      version: 2,
-      budgets: state.budgets,
-      keywordRules: state.keywordRules,
-      dashboardLayout: state.dashboardLayout,
-      categories: state.categories,
-      deletedIds: state.deletedIds ?? {},
-      lastUpdated: state.lastUpdated,
-    });
-    opCount += 1;
-
-    await flushIfNeeded(true);
-    this.touchSyncTimestamp();
   }
 
   private touchSyncTimestamp(): void {

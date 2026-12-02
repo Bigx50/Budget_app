@@ -108,6 +108,7 @@ function bootstrap(): void {
 
   store.attachCloudBridge({
     upsertTransaction: (tx) => firebaseEngine.upsertTransaction(tx),
+    upsertTransactionsBatch: (txs) => firebaseEngine.upsertTransactionsBatch(txs),
     deleteTransaction: (id) => firebaseEngine.deleteTransaction(id),
     upsertAccount: (acc) => firebaseEngine.upsertAccount(acc),
     deleteAccount: (id) => firebaseEngine.deleteAccount(id),

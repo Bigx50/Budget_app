@@ -170,6 +170,13 @@ export function openConfirmModal(options: {
  */
 export function downloadTextFile(filename: string, content: string, mimeType: string): void {
   const blob = new Blob([content], { type: mimeType });
+  downloadBlobFile(filename, blob);
+}
+
+/**
+ * Triggers a browser file download from a binary Blob (e.g., .xlsx workbooks).
+ */
+export function downloadBlobFile(filename: string, blob: Blob): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
@@ -177,5 +184,5 @@ export function downloadTextFile(filename: string, content: string, mimeType: st
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
 }

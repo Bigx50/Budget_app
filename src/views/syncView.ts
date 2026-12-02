@@ -14,6 +14,7 @@ import {
 import type { AppState, FirebaseConfig } from '../types';
 import { getTodayIso } from '../utils/date';
 import { downloadTextFile, escapeHtml, openConfirmModal, showToast } from '../utils/dom';
+import { openResetDataModal } from './resetModal';
 
 let decodedPreview: AppState | null = null;
 
@@ -255,6 +256,14 @@ export function renderSyncView(
             <button type="button" class="btn btn--primary btn--sm" id="btn-export-json">
               Download .json Snapshot
             </button>
+            <button
+              type="button"
+              class="btn btn--pine btn--sm"
+              id="btn-sync-export-excel"
+              ${state.transactions.length === 0 && state.netWorthAccounts.length === 0 ? 'disabled' : ''}
+            >
+              Export Excel Report (.xlsx)
+            </button>
             <button type="button" class="btn btn--secondary btn--sm" id="btn-import-json-merge">
               Import .json (Merge)
             </button>
@@ -268,14 +277,14 @@ export function renderSyncView(
 
           <h3 class="card-title" style="font-size:0.95rem;margin-bottom:6px;">Sample Data &amp; Clean Reset</h3>
           <p class="card-subtitle" style="margin-bottom:12px;">
-            Load a rich multi-month sample dataset to explore charts and retirement accounts, or clear all data to start fresh.
+            Load a sample dataset to explore charts, or refresh for a new year (e.g., 2027) while keeping your custom keyword rules &amp; categories.
           </p>
           <div class="csv-actions-row" style="margin-top:0;">
             <button type="button" class="btn btn--secondary btn--sm" id="btn-sync-load-sample">
               Load Sample Data
             </button>
             <button type="button" class="btn btn--ghost btn--sm tone-vermilion" id="btn-sync-clear-all">
-              Clear All Data
+              Clear &amp; Reset Data…
             </button>
           </div>
 
@@ -283,7 +292,7 @@ export function renderSyncView(
 
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
             <div>
-              <strong style="font-size:0.86rem;">App Build v2.7 (PWA)</strong>
+              <strong style="font-size:0.86rem;">App Build v2.8 (PWA)</strong>
               <p class="card-subtitle">Force-refresh offline cache on iPhone/Android without losing your data</p>
             </div>
             <button type="button" class="btn btn--secondary btn--sm" id="btn-force-pwa-refresh">
@@ -534,20 +543,34 @@ export function renderSyncView(
     });
   });
 
+  container.querySelector<HTMLButtonElement>('#btn-sync-export-excel')?.addEventListener(
+    'click',
+    async (e) => {
+      const btn = e.currentTarget as HTMLButtonElement;
+      const originalLabel = btn.textContent ?? '';
+      btn.disabled = true;
+      btn.textContent = 'Building Excel Report...';
+      try {
+        const { exportFinancialExcelReport } = await import('../utils/excelReport');
+        const filename = await exportFinancialExcelReport(
+          store.getState(),
+          store.getUi().selectedPeriod
+        );
+        showToast(`Exported Excel Report: ${filename} (ﾉ◕ヮ◕)ﾉ*:･ﾟ✧`, 'success');
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : 'Failed to build Excel report.',
+          'danger'
+        );
+      } finally {
+        btn.disabled = false;
+        btn.textContent = originalLabel;
+      }
+    }
+  );
+
   container.querySelector('#btn-sync-clear-all')?.addEventListener('click', () => {
-    const cloudNotice = firebaseEngine.isSignedIn()
-      ? ' Because you are signed in to Firebase, this will also clear your synced cloud vault across connected devices (sign out first to clear only this device).'
-      : '';
-    openConfirmModal({
-      title: 'Clear All Data',
-      message: `Erase all transactions, budgets, and Net Worth accounts and return to an empty ledger?${cloudNotice}`,
-      confirmLabel: 'Clear Everything',
-      danger: true,
-      onConfirm: () => {
-        store.clearAllData();
-        showToast('All data cleared — fresh scroll ready.', 'info');
-      },
-    });
+    openResetDataModal(store);
   });
 
   container.querySelector('#btn-force-pwa-refresh')?.addEventListener('click', async () => {

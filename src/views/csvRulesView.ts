@@ -12,9 +12,17 @@ import {
   type DetectedColumns,
 } from '../utils/csv';
 import { formatCurrency } from '../utils/currency';
-import { formatMonthLabel, getTodayIso } from '../utils/date';
-import { downloadTextFile, escapeHtml, openConfirmModal, showToast } from '../utils/dom';
+import { formatMonthLabel, formatShortDate, getTodayIso } from '../utils/date';
+import {
+  closeModal,
+  downloadTextFile,
+  escapeHtml,
+  openConfirmModal,
+  openModal,
+  showToast,
+} from '../utils/dom';
 import { openCategoryManagerModal } from './categoryManagerModal';
+import { openResetDataModal } from './resetModal';
 
 interface PendingCsvState {
   filename: string;
@@ -466,6 +474,198 @@ function renderRulesGrid(host: HTMLElement, store: AppStore): void {
   });
 }
 
+function openApplyKeywordRulesModal(store: AppStore): void {
+  const state = store.getState();
+  const ui = store.getUi();
+  const hasSpecificPeriod = ui.selectedPeriod !== 'all';
+  const periodLabel = hasSpecificPeriod ? formatMonthLabel(ui.selectedPeriod, true) : 'All Months';
+
+  let activeScope: 'all' | string = 'all';
+  const initialUncat = store.previewKeywordRuleApplication({
+    scope: activeScope,
+    mode: 'uncategorized_only',
+  });
+  const initialAll = store.previewKeywordRuleApplication({
+    scope: activeScope,
+    mode: 'all_matching',
+  });
+  let activeMode: 'uncategorized_only' | 'all_matching' =
+    initialUncat.matches.length > 0 || initialAll.matches.length === 0
+      ? 'uncategorized_only'
+      : 'all_matching';
+
+  const renderModalInner = (dialog: HTMLElement): void => {
+    const body = dialog.querySelector<HTMLElement>('.modal-body');
+    if (!body) return;
+    const categories = store.getState().categories;
+    const uncatPreview = store.previewKeywordRuleApplication({
+      scope: activeScope,
+      mode: 'uncategorized_only',
+    });
+    const allPreview = store.previewKeywordRuleApplication({
+      scope: activeScope,
+      mode: 'all_matching',
+    });
+    const current = activeMode === 'uncategorized_only' ? uncatPreview : allPreview;
+    const shown = current.matches.slice(0, 80);
+
+    body.innerHTML = `
+      <div style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:12px;align-items:center;justify-content:space-between;">
+        <div class="segmented" role="group" aria-label="Rule update mode">
+          <button
+            type="button"
+            class="segmented__btn ${activeMode === 'uncategorized_only' ? 'is-active' : ''}"
+            data-rule-mode="uncategorized_only"
+          >Uncategorized Only (${uncatPreview.matches.length})</button>
+          <button
+            type="button"
+            class="segmented__btn ${activeMode === 'all_matching' ? 'is-active' : ''}"
+            data-rule-mode="all_matching"
+          >All Matching (${allPreview.matches.length})</button>
+        </div>
+
+        ${
+          hasSpecificPeriod
+            ? `<div class="segmented" role="group" aria-label="Rule period scope">
+                 <button
+                   type="button"
+                   class="segmented__btn ${activeScope === 'all' ? 'is-active' : ''}"
+                   data-rule-scope="all"
+                 >All Months</button>
+                 <button
+                   type="button"
+                   class="segmented__btn ${activeScope === ui.selectedPeriod ? 'is-active' : ''}"
+                   data-rule-scope="${escapeHtml(ui.selectedPeriod)}"
+                 >${escapeHtml(periodLabel)}</button>
+               </div>`
+            : ''
+        }
+      </div>
+
+      <p class="card-subtitle" style="margin-bottom:10px;">
+        Type-safe guard active: Income/Expense types, amounts, dates, and manual keyword rules are never altered.
+        ${
+          current.skippedTypeConflictCount > 0
+            ? `<strong>${current.skippedTypeConflictCount}</strong> opposite-type ${
+                current.skippedTypeConflictCount === 1 ? 'entry' : 'entries'
+              } safely protected.`
+            : ''
+        }
+      </p>
+
+      ${
+        current.matches.length === 0
+          ? `<div class="empty-state" style="padding:24px 14px;">
+               <div class="empty-state__kaomoji kaomoji">(◕‿◕✿)</div>
+               <p class="empty-state__desc">
+                 ${
+                   activeMode === 'uncategorized_only' && allPreview.matches.length > 0
+                     ? `All uncategorized entries are up to date. Switch to "All Matching (${allPreview.matches.length})" above to re-categorize previously categorized entries.`
+                     : 'Every matching transaction already has the category assigned by your Adaptive Keyword Rules.'
+                 }
+               </p>
+             </div>`
+          : `<div class="audit-tx-list">
+               ${shown
+                 .map(
+                   (m) => `
+                 <div class="audit-tx-row is-likely" style="cursor:default;">
+                   <div class="audit-tx-row__body">
+                     <div class="audit-tx-row__top">
+                       <span class="ledger-desc">${escapeHtml(m.transaction.description)}</span>
+                       <strong class="money ${
+                         m.transaction.type === 'income' ? 'tone-pine' : 'tone-vermilion'
+                       } audit-tx-row__amt">${formatCurrency(m.transaction.amount)}</strong>
+                     </div>
+                     <div class="audit-tx-row__meta">
+                       <span class="tabular">${escapeHtml(formatShortDate(m.transaction.date))}</span>
+                       <span class="badge badge--neutral">${escapeHtml(
+                         formatCategoryWithEmoticon(m.oldCategory, categories)
+                       )}</span>
+                       <span>→</span>
+                       <span class="badge badge--pine">${escapeHtml(
+                         formatCategoryWithEmoticon(m.newCategory, categories)
+                       )}</span>
+                       <span>(rule: "${escapeHtml(m.matchedKeyword)}")</span>
+                     </div>
+                   </div>
+                 </div>
+               `
+                 )
+                 .join('')}
+               ${
+                 current.matches.length > shown.length
+                   ? `<p class="card-subtitle" style="text-align:center;padding:6px 0;">
+                        + ${current.matches.length - shown.length} additional matching transactions will also be updated.
+                      </p>`
+                   : ''
+               }
+             </div>`
+      }
+
+      <div class="modal-actions">
+        <button type="button" class="btn btn--ghost" data-modal-close="true">Cancel</button>
+        <button
+          type="button"
+          class="btn btn--pine"
+          id="btn-confirm-apply-rules"
+          ${current.matches.length === 0 ? 'disabled' : ''}
+        >
+          Apply to ${current.matches.length} ${current.matches.length === 1 ? 'Transaction' : 'Transactions'}
+        </button>
+      </div>
+    `;
+
+    body.querySelectorAll<HTMLButtonElement>('[data-rule-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextMode = btn.dataset.ruleMode as 'uncategorized_only' | 'all_matching';
+        if (nextMode && nextMode !== activeMode) {
+          activeMode = nextMode;
+          renderModalInner(dialog);
+        }
+      });
+    });
+
+    body.querySelectorAll<HTMLButtonElement>('[data-rule-scope]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextScope = btn.dataset.ruleScope;
+        if (nextScope && nextScope !== activeScope) {
+          activeScope = nextScope;
+          renderModalInner(dialog);
+        }
+      });
+    });
+
+    body.querySelector('#btn-confirm-apply-rules')?.addEventListener('click', () => {
+      const result = store.applyKeywordRulesToTransactions({
+        scope: activeScope,
+        mode: activeMode,
+      });
+      closeModal();
+      if (result.updatedCount > 0) {
+        showToast(
+          `Updated ${result.updatedCount} ${
+            result.updatedCount === 1 ? 'transaction' : 'transactions'
+          } with Adaptive Keyword Rules (ﾉ◕ヮ◕)ﾉ*:･ﾟ✧`,
+          'success'
+        );
+      } else {
+        showToast('No transactions needed category updates.', 'info');
+      }
+    });
+  };
+
+  openModal({
+    title: 'Apply Adaptive Keyword Rules',
+    subtitle: `Scan ${state.transactions.length.toLocaleString()} recorded transactions using your ${
+      Object.keys(state.keywordRules).length
+    } keyword rules (longest-keyword-first).`,
+    width: 'lg',
+    bodyHtml: '',
+    onMount: (dialog) => renderModalInner(dialog),
+  });
+}
+
 export function renderCsvRulesView(container: HTMLElement, store: AppStore): void {
   const state = store.getState();
   const ui = store.getUi();
@@ -521,6 +721,21 @@ export function renderCsvRulesView(container: HTMLElement, store: AppStore): voi
                 : escapeHtml(formatMonthLabel(ui.selectedPeriod, true))
             } (${activePeriodTx.length})
           </button>
+          <button
+            type="button"
+            class="btn btn--pine btn--sm"
+            id="btn-export-excel-report"
+            ${state.transactions.length === 0 && state.netWorthAccounts.length === 0 ? 'disabled' : ''}
+          >
+            Export Excel Report (.xlsx)
+          </button>
+          <button
+            type="button"
+            class="btn btn--ghost btn--sm tone-vermilion"
+            id="btn-csv-reset-app"
+          >
+            Clear &amp; Reset Data…
+          </button>
         </div>
       </div>
 
@@ -532,6 +747,14 @@ export function renderCsvRulesView(container: HTMLElement, store: AppStore): voi
             <p class="card-subtitle" id="rules-count-label"></p>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button
+              type="button"
+              class="btn btn--pine btn--sm"
+              id="btn-apply-keyword-rules"
+              ${state.transactions.length === 0 ? 'disabled' : ''}
+            >
+              Apply Adaptive Key Rules
+            </button>
             <button type="button" class="btn btn--secondary btn--sm" id="btn-csv-categories">
               Customize Categories &amp; Icons
             </button>
@@ -651,6 +874,40 @@ export function renderCsvRulesView(container: HTMLElement, store: AppStore): voi
     showToast('Exported active period to CSV (ﾉ◕ヮ◕)ﾉ*:･ﾟ✧', 'success');
   });
 
+  container.querySelector<HTMLButtonElement>('#btn-export-excel-report')?.addEventListener(
+    'click',
+    async (e) => {
+      const btn = e.currentTarget as HTMLButtonElement;
+      const originalLabel = btn.textContent ?? '';
+      btn.disabled = true;
+      btn.textContent = 'Building Excel Report...';
+      try {
+        const { exportFinancialExcelReport } = await import('../utils/excelReport');
+        const filename = await exportFinancialExcelReport(
+          store.getState(),
+          store.getUi().selectedPeriod
+        );
+        showToast(`Exported Excel Report: ${filename} (ﾉ◕ヮ◕)ﾉ*:･ﾟ✧`, 'success');
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : 'Failed to build Excel report.',
+          'danger'
+        );
+      } finally {
+        btn.disabled = false;
+        btn.textContent = originalLabel;
+      }
+    }
+  );
+
+  container.querySelector('#btn-csv-reset-app')?.addEventListener('click', () => {
+    openResetDataModal(store);
+  });
+
+  container.querySelector('#btn-apply-keyword-rules')?.addEventListener('click', () => {
+    openApplyKeywordRulesModal(store);
+  });
+
   container.querySelector<HTMLFormElement>('#add-rule-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const kwInput = container.querySelector<HTMLInputElement>('#rule-keyword-input');
@@ -663,7 +920,10 @@ export function renderCsvRulesView(container: HTMLElement, store: AppStore): voi
     }
     store.setKeywordRule(kw, cat);
     if (kwInput) kwInput.value = '';
-    showToast(`Saved rule: "${kw.toLowerCase()}" → ${cat}`, 'success');
+    showToast(
+      `Saved rule: "${kw.toLowerCase()}" → ${cat}. Click "Apply Adaptive Key Rules" to update past entries.`,
+      'success'
+    );
   });
 
   container

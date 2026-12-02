@@ -17,12 +17,16 @@ import type {
   Transaction,
   TransactionType,
 } from '../types';
-import { getAvailableMonths } from '../utils/calculations';
+import { filterTransactionsByPeriod, getAvailableMonths } from '../utils/calculations';
 import { computeTransactionFingerprint } from '../utils/csv';
 import { roundMoney } from '../utils/currency';
 import { getTodayIso, normalizeDate } from '../utils/date';
 import { createId } from '../utils/dom';
-import { extractMerchantKeyword, shouldAutoCategorize } from '../utils/keywords';
+import {
+  extractMerchantKeyword,
+  matchKeywordRuleDetail,
+  shouldAutoCategorize,
+} from '../utils/keywords';
 import { mergeAppStates, type MergeSummary } from '../sync/localSync';
 import {
   loadStateFromIndexedDb,
@@ -33,11 +37,36 @@ import {
 
 export interface CloudSyncBridge {
   upsertTransaction: (tx: Transaction) => Promise<void>;
+  upsertTransactionsBatch?: (txs: readonly Transaction[]) => Promise<void>;
   deleteTransaction: (id: string) => Promise<void>;
   upsertAccount: (account: NetWorthAccount) => Promise<void>;
   deleteAccount: (id: string) => Promise<void>;
   pushConfig: (state: AppState) => Promise<void>;
   pushFullState: (state: AppState) => Promise<void>;
+}
+
+export interface KeywordRuleMatchPreview {
+  transaction: Transaction;
+  oldCategory: string;
+  newCategory: string;
+  matchedKeyword: string;
+}
+
+export interface KeywordRuleApplyOptions {
+  scope: 'all' | string;
+  mode: 'uncategorized_only' | 'all_matching';
+}
+
+export interface KeywordRuleApplyResult {
+  updatedCount: number;
+  unchangedCount: number;
+  skippedTypeConflictCount: number;
+}
+
+export interface ResetAppOptions {
+  mode: 'new_year' | 'factory_reset';
+  clearNetWorth?: boolean;
+  clearBudgets?: boolean;
 }
 
 export interface StoreUiState {
@@ -388,29 +417,34 @@ export class AppStore {
     if (ids.length === 0) return 0;
     const idSet = new Set(ids);
     const now = new Date().toISOString();
-    let changedCount = 0;
+    const modified: Transaction[] = [];
 
     this.state.transactions = this.state.transactions.map((tx) => {
       if (!idSet.has(tx.id)) return tx;
-      changedCount += 1;
       let nextCat = overrideCategory ?? tx.category;
       if (!overrideCategory) {
         if (nextType === 'income' && tx.category === 'Other') nextCat = 'Other Income';
         if (nextType === 'expense' && tx.category === 'Other Income') nextCat = 'Other';
       }
-      return {
+      const updated: Transaction = {
         ...tx,
         type: nextType,
         category: nextCat,
         updatedAt: now,
       };
+      modified.push(updated);
+      return updated;
     });
 
-    if (changedCount === 0) return 0;
+    if (modified.length === 0) return 0;
     this.persist();
-    void this.cloudBridge?.pushFullState(this.state);
+    if (this.cloudBridge?.upsertTransactionsBatch) {
+      void this.cloudBridge.upsertTransactionsBatch(modified);
+    } else {
+      void this.cloudBridge?.pushFullState(this.state);
+    }
     this.notify();
-    return changedCount;
+    return modified.length;
   }
 
   /**
@@ -773,6 +807,153 @@ export class AppStore {
     this.notify();
   }
 
+  /**
+   * Resolves whether a category name belongs to 'income' or 'expense' using the user's
+   * customizable categories catalog (with fallback heuristics for legacy categories).
+   */
+  private resolveCategoryType(categoryName: string): TransactionType {
+    const lower = categoryName.trim().toLowerCase();
+    const def = this.state.categories.find((c) => c.name.trim().toLowerCase() === lower);
+    if (def) return def.type;
+    if (
+      /^(?:salary|payroll|freelance|bonus|dividends?|interest|refund|gift|income|other income|reimbursement|deposit)$/i.test(
+        lower
+      )
+    ) {
+      return 'income';
+    }
+    return 'expense';
+  }
+
+  /**
+   * Splits keywordRules into type-safe dictionaries so expense rules never overwrite income
+   * deposits/refunds and income rules never overwrite expenses.
+   */
+  private splitRulesByType(): {
+    expenseRules: Record<string, string>;
+    incomeRules: Record<string, string>;
+  } {
+    const expenseRules: Record<string, string> = {};
+    const incomeRules: Record<string, string> = {};
+    for (const [kw, cat] of Object.entries(this.state.keywordRules)) {
+      if (this.resolveCategoryType(cat) === 'income') {
+        incomeRules[kw] = cat;
+      } else {
+        expenseRules[kw] = cat;
+      }
+    }
+    return { expenseRules, incomeRules };
+  }
+
+  private isUncategorizedCategory(category: string, type: TransactionType): boolean {
+    if (shouldAutoCategorize(category)) return true;
+    const lower = category.trim().toLowerCase();
+    return type === 'income' && lower === 'other income';
+  }
+
+  /**
+   * Pure preview of which existing transactions will be updated by current Adaptive Keyword Rules.
+   * Preserves transaction type, amount, date, and IDs; enforces strict Income/Expense type safety.
+   */
+  public previewKeywordRuleApplication(options: KeywordRuleApplyOptions): {
+    matches: KeywordRuleMatchPreview[];
+    skippedTypeConflictCount: number;
+    scopedCount: number;
+  } {
+    const scoped = filterTransactionsByPeriod(this.state.transactions, options.scope);
+    const { expenseRules, incomeRules } = this.splitRulesByType();
+    const matches: KeywordRuleMatchPreview[] = [];
+    let skippedTypeConflictCount = 0;
+
+    for (const tx of scoped) {
+      if (
+        options.mode === 'uncategorized_only' &&
+        !this.isUncategorizedCategory(tx.category, tx.type)
+      ) {
+        continue;
+      }
+
+      const compatibleRules = tx.type === 'income' ? incomeRules : expenseRules;
+      const matched = matchKeywordRuleDetail(tx.description, compatibleRules);
+      if (!matched) {
+        // Check if an opposite-type rule existed (for transparent conflict reporting)
+        const anyMatch = matchKeywordRuleDetail(tx.description, this.state.keywordRules);
+        if (anyMatch && anyMatch.category.toLowerCase() !== tx.category.trim().toLowerCase()) {
+          skippedTypeConflictCount += 1;
+        }
+        continue;
+      }
+
+      if (matched.category.trim().toLowerCase() === tx.category.trim().toLowerCase()) {
+        continue;
+      }
+
+      matches.push({
+        transaction: tx,
+        oldCategory: tx.category,
+        newCategory: matched.category,
+        matchedKeyword: matched.keyword,
+      });
+    }
+
+    return {
+      matches,
+      skippedTypeConflictCount,
+      scopedCount: scoped.length,
+    };
+  }
+
+  /**
+   * Retroactively applies Adaptive Keyword Rules to previously recorded transactions in a single
+   * atomic batch without modifying transaction types, amounts, dates, or triggering recursive rule learning.
+   */
+  public applyKeywordRulesToTransactions(
+    options: KeywordRuleApplyOptions
+  ): KeywordRuleApplyResult {
+    const preview = this.previewKeywordRuleApplication(options);
+    if (preview.matches.length === 0) {
+      return {
+        updatedCount: 0,
+        unchangedCount: preview.scopedCount,
+        skippedTypeConflictCount: preview.skippedTypeConflictCount,
+      };
+    }
+
+    const patchById = new Map<string, string>();
+    for (const m of preview.matches) {
+      patchById.set(m.transaction.id, m.newCategory);
+    }
+
+    const now = new Date().toISOString();
+    const modified: Transaction[] = [];
+
+    this.state.transactions = this.state.transactions.map((tx) => {
+      const nextCategory = patchById.get(tx.id);
+      if (!nextCategory) return tx;
+      const updated: Transaction = {
+        ...tx,
+        category: nextCategory,
+        updatedAt: now,
+      };
+      modified.push(updated);
+      return updated;
+    });
+
+    this.persist();
+    if (this.cloudBridge?.upsertTransactionsBatch) {
+      void this.cloudBridge.upsertTransactionsBatch(modified);
+    } else {
+      void this.cloudBridge?.pushFullState(this.state);
+    }
+    this.notify();
+
+    return {
+      updatedCount: modified.length,
+      unchangedCount: preview.scopedCount - modified.length,
+      skippedTypeConflictCount: preview.skippedTypeConflictCount,
+    };
+  }
+
   // ---- Overview Dashboard Layout Customizer ----
 
   public swapDashboardSections(sourceId: DashboardSectionId, targetId: DashboardSectionId): void {
@@ -878,8 +1059,27 @@ export class AppStore {
     this.notify();
   }
 
-  public clearAllData(): void {
-    this.state = createEmptyState();
+  /**
+   * Resets app data cleanly either for a New Year refresh (clearing transactions while preserving
+   * custom keyword rules, categories/emoticons, budget caps, and dashboard layout) or a full factory reset.
+   */
+  public resetAppData(options: ResetAppOptions): void {
+    const now = new Date().toISOString();
+
+    if (options.mode === 'factory_reset') {
+      this.state = createEmptyState();
+    } else {
+      this.state = {
+        ...this.state,
+        version: 2,
+        lastUpdated: now,
+        transactions: [],
+        netWorthAccounts: options.clearNetWorth ? [] : this.state.netWorthAccounts,
+        budgets: options.clearBudgets ? {} : this.state.budgets,
+        deletedIds: {},
+      };
+    }
+
     this.persist();
     const currentMonth = getTodayIso().slice(0, 7);
     this.ui.selectedPeriod = currentMonth;
@@ -887,5 +1087,9 @@ export class AppStore {
     this.userSelectedBudgetMonth = false;
     void this.cloudBridge?.pushFullState(this.state);
     this.notify();
+  }
+
+  public clearAllData(): void {
+    this.resetAppData({ mode: 'factory_reset' });
   }
 }

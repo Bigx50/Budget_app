@@ -652,6 +652,85 @@
   display: none;
 }
 
+.reset-warning-banner {
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(184, 59, 42, 0.35);
+  background: rgba(184, 59, 42, 0.06);
+  margin-bottom: 14px;
+}
+
+.reset-warning-banner__title {
+  font-weight: 700;
+  font-size: 0.9rem;
+  color: var(--hanko-vermilion);
+  margin-bottom: 4px;
+}
+
+.reset-warning-banner__body {
+  font-size: 0.82rem;
+  color: var(--sumi-mid);
+  line-height: 1.45;
+  margin: 0;
+}
+
+.reset-mode-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.reset-mode-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-hairline);
+  background: var(--washi-base);
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.reset-mode-card.is-selected {
+  border-color: var(--indigo-ink);
+  background: var(--washi-hover);
+}
+
+.reset-sub-options {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.reset-sub-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 0.82rem;
+  color: var(--sumi-dark);
+  cursor: pointer;
+}
+
+.reset-sub-check input {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  flex-shrink: 0;
+  accent-color: var(--hanko-vermilion);
+}
+
+.reset-confirm-box {
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--washi-surface);
+}
+
 /* ==========================================================================
    Monthly Category Budgets
    ========================================================================== */

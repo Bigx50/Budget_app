@@ -267,4 +267,140 @@ describe('AppStore state engine, adaptive learning, CSV dedupe & layout persiste
     expect(updated2.category).toBe('Dining');
     expect(untouched3.type).toBe('expense');
   });
+
+  it('applies Adaptive Keyword Rules retroactively with strict type safety and zero side effects', () => {
+    const store = new AppStore();
+    const batchSynced: string[][] = [];
+    store.attachCloudBridge({
+      upsertTransaction: async () => {},
+      upsertTransactionsBatch: async (txs) => {
+        batchSynced.push(txs.map((t) => t.id));
+      },
+      deleteTransaction: async () => {},
+      upsertAccount: async () => {},
+      deleteAccount: async () => {},
+      pushConfig: async () => {},
+      pushFullState: async () => {},
+    });
+
+    // Seed previously recorded transactions (including income refund & already-categorized row)
+    const tHaTien = store.addTransaction({
+      date: '2026-11-05',
+      type: 'expense',
+      category: 'Other',
+      description: 'HA TIEN SUPERMARKET #2',
+      amount: 112.35,
+      account: 'Card',
+      notes: '',
+    }).transaction;
+    const tHaTienDining = store.addTransaction({
+      date: '2026-11-06',
+      type: 'expense',
+      category: 'Dining',
+      description: 'HA TIEN MARKET',
+      amount: 44.1,
+      account: 'Card',
+      notes: '',
+    }).transaction;
+    const tAmazonIncome = store.addTransaction({
+      date: '2026-11-07',
+      type: 'income',
+      category: 'Other Income',
+      description: 'AMAZON CREDIT ADJUSTMENT',
+      amount: 29.99,
+      account: 'Card',
+      notes: '',
+    }).transaction;
+    const tExpensePayroll = store.addTransaction({
+      date: '2026-11-08',
+      type: 'expense',
+      category: 'Other',
+      description: 'ADP PAYROLL SERVICE FEE',
+      amount: 15.0,
+      account: 'Checking',
+      notes: '',
+    }).transaction;
+
+    // User adds custom rule "ha tien" -> Groceries
+    store.setKeywordRule('ha tien', 'Groceries');
+    const ruleCountBefore = Object.keys(store.getState().keywordRules).length;
+
+    // Uncategorized-only mode updates ONLY "Other" HA TIEN row, skips Dining HA TIEN,
+    // and safely protects opposite-type rows (AMAZON income & PAYROLL expense)!
+    const uncatPreview = store.previewKeywordRuleApplication({
+      scope: 'all',
+      mode: 'uncategorized_only',
+    });
+    expect(uncatPreview.matches.map((m) => m.transaction.id)).toEqual([tHaTien.id]);
+    expect(uncatPreview.skippedTypeConflictCount).toBe(2);
+
+    const res1 = store.applyKeywordRulesToTransactions({
+      scope: 'all',
+      mode: 'uncategorized_only',
+    });
+    expect(res1.updatedCount).toBe(1);
+    expect(batchSynced[0]).toEqual([tHaTien.id]); // Only modified doc sent to Firestore batch!
+
+    const after1 = store.getState().transactions;
+    expect(after1.find((t) => t.id === tHaTien.id)?.category).toBe('Groceries');
+    expect(after1.find((t) => t.id === tHaTienDining.id)?.category).toBe('Dining');
+    // Opposite-type rows MUST remain untouched and keep their exact type & category!
+    expect(after1.find((t) => t.id === tAmazonIncome.id)?.type).toBe('income');
+    expect(after1.find((t) => t.id === tAmazonIncome.id)?.category).toBe('Other Income');
+    expect(after1.find((t) => t.id === tExpensePayroll.id)?.type).toBe('expense');
+    expect(after1.find((t) => t.id === tExpensePayroll.id)?.category).toBe('Other');
+    // Keyword rules must not be recursively mutated
+    expect(Object.keys(store.getState().keywordRules).length).toBe(ruleCountBefore);
+
+    // All-matching mode updates previously categorized HA TIEN MARKET (Dining -> Groceries)
+    const res2 = store.applyKeywordRulesToTransactions({
+      scope: 'all',
+      mode: 'all_matching',
+    });
+    expect(res2.updatedCount).toBe(1);
+    expect(store.getState().transactions.find((t) => t.id === tHaTienDining.id)?.category).toBe(
+      'Groceries'
+    );
+  });
+
+  it('supports New Year Refresh (keeps rules, categories, budgets & Net Worth) and Full Factory Reset', () => {
+    const store = new AppStore();
+    store.addCategory('Matcha Bar', 'expense', '🍵');
+    store.setKeywordRule('ha tien', 'Groceries');
+    store.setCategoryBudget('Groceries', 600);
+    store.addAccount({
+      group: 'asset',
+      subtype: '401(k)',
+      name: 'Employer 401k',
+      balance: 25000,
+      apr: 7,
+      limit: 0,
+      notes: '',
+    });
+    store.addTransaction({
+      date: '2026-11-10',
+      type: 'expense',
+      category: 'Groceries',
+      description: 'HA TIEN MARKET',
+      amount: 95.0,
+      account: 'Card',
+      notes: '',
+    });
+
+    // New Year Refresh (e.g., for 2027): clears transactions, keeps rules/categories/budgets/net worth!
+    store.resetAppData({ mode: 'new_year', clearNetWorth: false, clearBudgets: false });
+    expect(store.getState().transactions).toHaveLength(0);
+    expect(store.getState().keywordRules['ha tien']).toBe('Groceries');
+    expect(store.getState().budgets['Groceries']).toBe(600);
+    expect(store.getState().netWorthAccounts).toHaveLength(1);
+    expect(store.getState().categories.some((c) => c.name === 'Matcha Bar')).toBe(true);
+
+    // Full Factory Reset: erases everything cleanly
+    store.resetAppData({ mode: 'factory_reset' });
+    expect(store.getState().transactions).toHaveLength(0);
+    expect(store.getState().netWorthAccounts).toHaveLength(0);
+    expect(Object.keys(store.getState().budgets)).toHaveLength(0);
+    expect(store.getState().keywordRules['ha tien']).toBeUndefined();
+    expect(store.getState().categories.some((c) => c.name === 'Matcha Bar')).toBe(false);
+  });
 });

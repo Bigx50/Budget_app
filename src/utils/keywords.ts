@@ -55,6 +55,35 @@ export function shouldAutoCategorize(category: string | undefined | null): boole
   return GENERIC_CATEGORIES.has(category.trim().toLowerCase());
 }
 
+export interface KeywordRuleMatch {
+  keyword: string;
+  category: string;
+}
+
+/**
+ * Matches a transaction description against keywordRules using longest-keyword-first priority
+ * with word-boundary safety, returning both the matched keyword and assigned category.
+ */
+export function matchKeywordRuleDetail(
+  description: string,
+  rules: Record<string, string>
+): KeywordRuleMatch | null {
+  const normalized = description.trim().toLowerCase();
+  if (!normalized) return null;
+
+  const entries = Object.entries(rules)
+    .map(([keyword, category]) => [keyword.trim().toLowerCase(), category.trim()] as const)
+    .filter(([keyword, category]) => keyword.length > 0 && category.length > 0)
+    .sort((a, b) => b[0].length - a[0].length || a[0].localeCompare(b[0]));
+
+  for (const [keyword, category] of entries) {
+    if (matchesKeywordToken(normalized, keyword)) {
+      return { keyword, category };
+    }
+  }
+  return null;
+}
+
 /**
  * Matches a transaction description against keywordRules using longest-keyword-first priority
  * with word-boundary safety so short words never trigger inside unrelated words.
@@ -63,20 +92,7 @@ export function matchKeywordCategory(
   description: string,
   rules: Record<string, string>
 ): string | null {
-  const normalized = description.trim().toLowerCase();
-  if (!normalized) return null;
-
-  const entries = Object.entries(rules)
-    .map(([keyword, category]) => [keyword.trim().toLowerCase(), category.trim()] as const)
-    .filter(([keyword, category]) => keyword.length > 0 && category.length > 0)
-    .sort((a, b) => b[0].length - a[0].length);
-
-  for (const [keyword, category] of entries) {
-    if (matchesKeywordToken(normalized, keyword)) {
-      return category;
-    }
-  }
-  return null;
+  return matchKeywordRuleDetail(description, rules)?.category ?? null;
 }
 
 /**
