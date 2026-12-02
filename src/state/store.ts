@@ -346,6 +346,74 @@ export class AppStore {
   }
 
   /**
+   * Quickly flips a single transaction between Expense and Income, adjusting fallback categories cleanly.
+   */
+  public toggleTransactionType(id: string): Transaction | null {
+    const idx = this.state.transactions.findIndex((t) => t.id === id);
+    if (idx === -1) return null;
+    const current = this.state.transactions[idx]!;
+    const nextType: TransactionType = current.type === 'income' ? 'expense' : 'income';
+    const nextCategory =
+      nextType === 'income' && current.category === 'Other'
+        ? 'Other Income'
+        : nextType === 'expense' && current.category === 'Other Income'
+          ? 'Other'
+          : current.category;
+
+    const updated: Transaction = {
+      ...current,
+      type: nextType,
+      category: nextCategory,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const next = [...this.state.transactions];
+    next[idx] = updated;
+    this.state.transactions = next;
+    this.persist();
+    void this.cloudBridge?.upsertTransaction(updated);
+    this.notify();
+    return updated;
+  }
+
+  /**
+   * Bulk-reclassifies a list of transaction IDs (e.g., converting previously misclassified deposits
+   * to Income in a single synced batch).
+   */
+  public bulkSetTransactionType(
+    ids: readonly string[],
+    nextType: TransactionType,
+    overrideCategory?: string
+  ): number {
+    if (ids.length === 0) return 0;
+    const idSet = new Set(ids);
+    const now = new Date().toISOString();
+    let changedCount = 0;
+
+    this.state.transactions = this.state.transactions.map((tx) => {
+      if (!idSet.has(tx.id)) return tx;
+      changedCount += 1;
+      let nextCat = overrideCategory ?? tx.category;
+      if (!overrideCategory) {
+        if (nextType === 'income' && tx.category === 'Other') nextCat = 'Other Income';
+        if (nextType === 'expense' && tx.category === 'Other Income') nextCat = 'Other';
+      }
+      return {
+        ...tx,
+        type: nextType,
+        category: nextCat,
+        updatedAt: now,
+      };
+    });
+
+    if (changedCount === 0) return 0;
+    this.persist();
+    void this.cloudBridge?.pushFullState(this.state);
+    this.notify();
+    return changedCount;
+  }
+
+  /**
    * Imports CSV transactions using multiset fingerprint counts in Merge mode so two legitimate
    * identical same-day transactions within a CSV are BOTH kept, while re-importing the same CSV
    * skips exact duplicates cleanly.

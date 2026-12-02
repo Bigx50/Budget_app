@@ -302,12 +302,29 @@ function bootstrap(): void {
     void firebaseEngine.initialize();
   });
 
-  // Register offline PWA Service Worker in production builds
+  // Register offline PWA Service Worker with instant update checks for iOS/Android Home Screen PWAs
   if ('serviceWorker' in navigator && import.meta.env.PROD) {
+    let hasReloadedForSw = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hasReloadedForSw) return;
+      hasReloadedForSw = true;
+      window.location.reload();
+    });
+
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').catch(() => {
-        // Non-blocking if SW registration fails in restricted iframe/host
-      });
+      navigator.serviceWorker
+        .register('./sw.js', { updateViaCache: 'none' })
+        .then((reg) => {
+          void reg.update();
+          document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+              void reg.update();
+            }
+          });
+        })
+        .catch(() => {
+          // Non-blocking if SW registration fails in restricted iframe/host
+        });
     });
   }
 }

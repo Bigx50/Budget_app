@@ -2,9 +2,10 @@ import { formatCategoryWithEmoticon } from '../constants';
 import type { AppStore } from '../state/store';
 import type { Transaction } from '../types';
 import { computeFilteredTotals, filterTransactionsByPeriod } from '../utils/calculations';
+import { looksLikeDepositDescription } from '../utils/csv';
 import { formatCurrency } from '../utils/currency';
-import { formatShortDate } from '../utils/date';
-import { escapeHtml, openConfirmModal, showToast } from '../utils/dom';
+import { formatMonthLabel, formatShortDate } from '../utils/date';
+import { closeModal, escapeHtml, openConfirmModal, openModal, showToast } from '../utils/dom';
 import { openCategoryManagerModal } from './categoryManagerModal';
 import { openTransactionModal } from './transactionModal';
 
@@ -159,6 +160,13 @@ function renderLedgerRowsAndTotals(host: HTMLElement, store: AppStore): void {
                         <button
                           type="button"
                           class="icon-btn"
+                          data-flip-id="${escapeHtml(tx.id)}"
+                          title="Flip between Income (Deposit) and Expense"
+                          aria-label="Flip type for ${escapeHtml(tx.description)}"
+                        >⇄</button>
+                        <button
+                          type="button"
+                          class="icon-btn"
                           data-edit-id="${escapeHtml(tx.id)}"
                           title="Edit transaction"
                           aria-label="Edit ${escapeHtml(tx.description)}"
@@ -209,6 +217,12 @@ function renderLedgerRowsAndTotals(host: HTMLElement, store: AppStore): void {
                   <button
                     type="button"
                     class="btn btn--ghost btn--sm"
+                    data-flip-id="${escapeHtml(tx.id)}"
+                    title="Flip between Deposit and Expense"
+                  >⇄ ${isInc ? 'Expense' : 'Deposit'}</button>
+                  <button
+                    type="button"
+                    class="btn btn--ghost btn--sm"
                     data-edit-id="${escapeHtml(tx.id)}"
                   >Edit</button>
                   <button
@@ -226,6 +240,23 @@ function renderLedgerRowsAndTotals(host: HTMLElement, store: AppStore): void {
   `;
 
   resultsEl.innerHTML = `${desktopTableHtml}${mobileCardsHtml}`;
+
+  resultsEl.querySelectorAll<HTMLElement>('[data-flip-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.flipId;
+      if (!id) return;
+      const updated = store.toggleTransactionType(id);
+      if (updated) {
+        showToast(
+          `Marked "${updated.description}" as ${
+            updated.type === 'income' ? 'Income (Deposit)' : 'Expense'
+          }`,
+          'success',
+          2200
+        );
+      }
+    });
+  });
 
   resultsEl.querySelectorAll<HTMLElement>('[data-edit-id]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -253,6 +284,110 @@ function renderLedgerRowsAndTotals(host: HTMLElement, store: AppStore): void {
         },
       });
     });
+  });
+}
+
+function openAuditDepositsModal(store: AppStore): void {
+  const state = store.getState();
+  const ui = store.getUi();
+  const scopeTx = filterTransactionsByPeriod(state.transactions, ui.selectedPeriod);
+  const expenses = scopeTx
+    .filter((t) => t.type === 'expense')
+    .sort((a, b) => b.amount - a.amount);
+
+  const likelyDeposits = expenses.filter((t) => looksLikeDepositDescription(t.description));
+  const likelyIds = new Set(likelyDeposits.map((t) => t.id));
+  const largestOthers = expenses.filter((t) => !likelyIds.has(t.id)).slice(0, 20);
+  const displayList = [...likelyDeposits, ...largestOthers];
+
+  const periodTitle =
+    ui.selectedPeriod === 'all' ? 'All Months' : formatMonthLabel(ui.selectedPeriod);
+
+  openModal({
+    title: `Audit & Fix Deposits (${periodTitle})`,
+    subtitle:
+      'Likely misclassified deposits are pre-checked below. Check any other payroll, Zelle, transfer, or refund rows currently marked as Expense to convert them to Income.',
+    width: 'lg',
+    bodyHtml:
+      displayList.length === 0
+        ? `<div class="empty-state">
+             <div class="empty-state__kaomoji kaomoji">(◕‿◕✿)</div>
+             <p class="empty-state__desc">No expenses found in ${escapeHtml(periodTitle)} to audit.</p>
+           </div>`
+        : `<p class="card-subtitle" style="margin-bottom:10px;">
+             Found <strong>${likelyDeposits.length}</strong> auto-detected deposit ${
+               likelyDeposits.length === 1 ? 'match' : 'matches'
+             } (plus top ${largestOthers.length} largest outflows for quick inspection).
+           </p>
+           <div class="table-wrap" style="max-height:340px;">
+             <table class="ledger-table">
+               <thead>
+                 <tr>
+                   <th style="width:36px;">Fix</th>
+                   <th>Date</th>
+                   <th>Description</th>
+                   <th class="is-right">Amount</th>
+                 </tr>
+               </thead>
+               <tbody>
+                 ${displayList
+                   .map((tx) => {
+                     const preChecked = likelyIds.has(tx.id);
+                     return `
+                       <tr>
+                         <td>
+                           <input
+                             type="checkbox"
+                             data-audit-tx="${escapeHtml(tx.id)}"
+                             ${preChecked ? 'checked' : ''}
+                             style="width:16px;height:16px;accent-color:var(--pine-wash);"
+                           />
+                         </td>
+                         <td class="tabular">${escapeHtml(formatShortDate(tx.date))}</td>
+                         <td>
+                           <div class="ledger-desc">${escapeHtml(tx.description)}</div>
+                           ${
+                             preChecked
+                               ? `<span class="badge badge--pine">Likely deposit</span>`
+                               : `<span class="ledger-notes">${escapeHtml(tx.category)}</span>`
+                           }
+                         </td>
+                         <td class="is-right money tone-vermilion"><strong>${formatCurrency(
+                           tx.amount
+                         )}</strong></td>
+                       </tr>
+                     `;
+                   })
+                   .join('')}
+               </tbody>
+             </table>
+           </div>
+           <div class="modal-actions">
+             <button type="button" class="btn btn--ghost" data-modal-close="true">Cancel</button>
+             <button type="button" class="btn btn--pine" id="btn-audit-apply">
+               Convert Checked to Income (Deposit)
+             </button>
+           </div>`,
+    onMount: (dialog) => {
+      dialog.querySelector('#btn-audit-apply')?.addEventListener('click', () => {
+        const checkedIds = Array.from(
+          dialog.querySelectorAll<HTMLInputElement>('[data-audit-tx]:checked')
+        )
+          .map((cb) => cb.dataset.auditTx)
+          .filter((id): id is string => Boolean(id));
+
+        if (checkedIds.length === 0) {
+          showToast('Check at least one row to convert to Income.', 'warning');
+          return;
+        }
+        const count = store.bulkSetTransactionType(checkedIds, 'income');
+        closeModal();
+        showToast(
+          `Converted ${count} ${count === 1 ? 'entry' : 'entries'} to Income (Deposit) (ﾉ◕ヮ◕)ﾉ*:･ﾟ✧`,
+          'success'
+        );
+      });
+    },
   });
 }
 
@@ -317,8 +452,9 @@ export function renderTransactionsView(container: HTMLElement, store: AppStore):
           </div>
 
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button type="button" class="btn btn--secondary" id="btn-ledger-categories">Categories &amp; Icons</button>
-            <button type="button" class="btn btn--primary" id="btn-ledger-new">+ Add Entry</button>
+            <button type="button" class="btn btn--secondary btn--sm" id="btn-ledger-audit-deposits">Audit Deposits</button>
+            <button type="button" class="btn btn--secondary btn--sm" id="btn-ledger-categories">Categories &amp; Icons</button>
+            <button type="button" class="btn btn--primary btn--sm" id="btn-ledger-new">+ Add Entry</button>
           </div>
         </div>
       </div>
@@ -352,6 +488,10 @@ export function renderTransactionsView(container: HTMLElement, store: AppStore):
   container.querySelector<HTMLSelectElement>('#ledger-sort')?.addEventListener('change', (e) => {
     filterState.sort = (e.target as HTMLSelectElement).value as SortOption;
     renderLedgerRowsAndTotals(container, store);
+  });
+
+  container.querySelector('#btn-ledger-audit-deposits')?.addEventListener('click', () => {
+    openAuditDepositsModal(store);
   });
 
   container.querySelector('#btn-ledger-categories')?.addEventListener('click', () => {

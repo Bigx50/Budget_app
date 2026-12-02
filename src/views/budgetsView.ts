@@ -51,14 +51,17 @@ export function renderBudgetsView(container: HTMLElement, store: AppStore): void
       <div class="overview-toolbar">
         <div class="overview-toolbar__meta">
           <span class="field-label">Evaluating Month:</span>
-          <select id="budget-month-select" class="select" style="width:auto;min-width:165px;">
+          <select id="budget-month-select" class="select" style="width:auto;min-width:140px;">
             ${allMonthChoices
-              .map(
-                (m) =>
-                  `<option value="${escapeHtml(m)}" ${
-                    m === ui.budgetMonth ? 'selected' : ''
-                  }>${escapeHtml(formatMonthLabel(m))} (${escapeHtml(m)})</option>`
-              )
+              .map((m) => {
+                const label =
+                  m === currentMonthFallback
+                    ? `${formatMonthLabel(m, true)} ★`
+                    : formatMonthLabel(m, true);
+                return `<option value="${escapeHtml(m)}" ${
+                  m === ui.budgetMonth ? 'selected' : ''
+                }>${escapeHtml(label)}</option>`;
+              })
               .join('')}
           </select>
           <span class="badge ${overallBadgeClass}">

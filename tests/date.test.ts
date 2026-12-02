@@ -16,9 +16,21 @@ describe('date normalization and formatting utilities', () => {
     expect(normalizeDate('2026-12-01T18:30:00.000Z')).toBe('2026-12-01');
   });
 
+  it('normalizes text-month bank formats and US dates with trailing timestamps', () => {
+    expect(normalizeDate('Oct 15, 2026')).toBe('2026-10-15');
+    expect(normalizeDate('October 15 2026')).toBe('2026-10-15');
+    expect(normalizeDate('Aug. 5, 26')).toBe('2026-08-05');
+    expect(normalizeDate('15-Oct-2026')).toBe('2026-10-15');
+    expect(normalizeDate('15 Oct 26')).toBe('2026-10-15');
+    expect(normalizeDate('10/15/2026 12:00 PM')).toBe('2026-10-15');
+    expect(normalizeDate('8/1/26 09:30:00')).toBe('2026-08-01');
+  });
+
   it('rejects impossible calendar dates', () => {
     expect(normalizeDate('2026-02-30')).toBeNull();
     expect(normalizeDate('13/40/2026')).toBeNull();
+    expect(normalizeDate('Feb 30, 2026')).toBeNull();
+    expect(normalizeDate('32-Oct-2026')).toBeNull();
     expect(normalizeDate('not a date')).toBeNull();
   });
 

@@ -194,13 +194,15 @@ export function detectCsvColumns(headers: string[]): DetectedColumns {
   );
 
   // 2. Separate Debit & Credit columns BEFORE generic Amount so "Debit Amount"/"Credit Amount" work cleanly!
-  // Exclude combined "debit credit" / "dr cr" indicator columns and "credit card" / "debit card" account columns.
+  // Exclude combined "debit credit" / "credit debit" / "dr cr" indicator columns and "credit card" / "debit card" account columns.
   const isPureDebitHeader = (h: string): boolean =>
-    /\b(?:debit|withdrawal|outflow|charge)s?\b/.test(h) &&
+    (/\b(?:debit|withdrawal|outflow|charge|spent)s?\b/.test(h) ||
+      /\b(?:money|paid)\s+out\b/.test(h)) &&
     !/\b(?:credit|card|type|indicator)\b/.test(h);
 
   const isPureCreditHeader = (h: string): boolean =>
-    /\b(?:credit|deposit|inflow)s?\b/.test(h) &&
+    (/\b(?:credit|deposit|inflow|received)s?\b/.test(h) ||
+      /\b(?:money|paid)\s+in\b/.test(h)) &&
     !/\b(?:debit|card|type|indicator)\b/.test(h);
 
   let debit = norm.findIndex((h, i) => !used.has(i) && isPureDebitHeader(h));
@@ -217,18 +219,34 @@ export function detectCsvColumns(headers: string[]): DetectedColumns {
     [/^(?!.*(?:balance|running|limit|available|market)).*\b(?:amount|usd)\b/]
   );
 
-  // If neither debit/credit pair exists cleanly and only one matched something odd while amount was missing, keep as-is;
-  // if BOTH debit & credit exist, ignore accidental secondary amount columns unless explicitly named "amount".
-  if (debit !== -1 && credit !== -1 && amount !== -1 && norm[amount] !== 'amount') {
-    // Release non-exact amount column
-  }
-
-  // 4. Explicit Type / Dr-Cr / Details column (exclude "account type", "card type")
+  // 4. Explicit Type / Dr-Cr / Credit-Debit / Details column (exclude "account type", "card type")
   const type = findColumnByRules(
     norm,
     used,
-    ['type', 'transaction type', 'trans type', 'dr cr', 'debit credit', 'direction', 'details'],
-    [/^(?!.*(?:account|card|product|member)).*\btype\b/, /\bdebit\s+credit\b/, /\bdr\s+cr\b/]
+    [
+      'type',
+      'transaction type',
+      'trans type',
+      'tran type',
+      'posting type',
+      'dr cr',
+      'cr dr',
+      'debit credit',
+      'credit debit',
+      'credit or debit',
+      'debit or credit',
+      'debit credit indicator',
+      'credit debit indicator',
+      'dc',
+      'direction',
+      'details',
+    ],
+    [
+      /^(?!.*(?:account|card|product|member)).*\btype\b/,
+      /\b(?:debit\s+(?:or\s+)?credit|credit\s+(?:or\s+)?debit)\b/,
+      /\b(?:dr\s+cr|cr\s+dr)\b/,
+      /\bindicator\b/,
+    ]
   );
 
   // 5. Description / Merchant / Payee (prefer explicit description/merchant/payee over generic "name")
@@ -286,6 +304,52 @@ export function detectCsvColumns(headers: string[]): DetectedColumns {
 }
 
 /**
+ * Infers columns for headerless bank exports (e.g., Wells Fargo: "08/01/2026","-45.20","*","","STARBUCKS")
+ * when row 0 is already transaction data rather than column headers.
+ */
+function inferHeaderlessColumns(matrix: string[][]): DetectedColumns | null {
+  const firstRow = matrix[0];
+  if (!firstRow) return null;
+  const dateIdx = firstRow.findIndex((c) => normalizeDate(c) !== null);
+  const amountIdx = firstRow.findIndex(
+    (c, i) => i !== dateIdx && parseCurrencyString(c) !== null
+  );
+  if (dateIdx === -1 || amountIdx === -1) return null;
+
+  // Pick the column with the strongest alphabetic text across the first 10 rows as description
+  const sampleRows = matrix.slice(0, 10);
+  const maxCols = Math.max(...sampleRows.map((r) => r.length));
+  let descIdx = -1;
+  let bestScore = 0;
+  for (let col = 0; col < maxCols; col += 1) {
+    if (col === dateIdx || col === amountIdx) continue;
+    let score = 0;
+    for (const row of sampleRows) {
+      const val = (row[col] ?? '').trim();
+      if (/[a-zA-Z]{2,}/.test(val)) {
+        score += val.length;
+      }
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      descIdx = col;
+    }
+  }
+
+  return {
+    date: dateIdx,
+    description: descIdx,
+    category: -1,
+    type: -1,
+    amount: amountIdx,
+    debit: -1,
+    credit: -1,
+    account: -1,
+    notes: -1,
+  };
+}
+
+/**
  * Scans the top rows of a bank export to locate the real header row (handles Bank of America,
  * Wells Fargo, and credit union CSVs that include account-summary preamble lines above the table).
  */
@@ -303,25 +367,24 @@ function findHeaderRowIndex(matrix: string[][]): number {
 }
 
 const INCOME_TYPE_PATTERNS: readonly RegExp[] = [
-  /^(?:income|credit|cr|deposit|inflow|\+)$/i,
+  /^(?:income|credit|cr|c|dep|deposit|inflow|int|div|\+)$/i,
   /\b(?:deposit|direct\s*dep(?:osit)?|electronic\s*dep(?:osit)?|external\s*dep(?:osit)?|remote\s*dep(?:osit)?|ach\s*credit|eft\s*credit|p2p\s*credit|zelle\s*credit|misc\s*credit|credit\s*memo|incoming\s*wire|funds\s*received|payment\s*received|inflow|income)\b/i,
   /\b(?:refund|return|rebate|reimbursement|cash\s*back|cashback|dividend|interest(?:\s+(?:paid|earned|credit))?|payroll|salary|transfer\s+in)\b/i,
 ];
 
 const EXPENSE_TYPE_PATTERNS: readonly RegExp[] = [
-  /^(?:expense|debit|dr|withdrawal|outflow|charge|sale|purchase|-)$/i,
+  /^(?:expense|debit|dr|db|d|wd|w\/d|withdrawal|outflow|charge|sale|purchase|-)$/i,
   /\b(?:debit|withdrawal|outflow|purchase|sale|pos|checkcard|atm\s*withdrawal|fee|service\s*charge|ach\s*debit|misc\s*debit|transfer\s+out)\b/i,
 ];
 
 /**
  * Recognizes standard and bank-specific transaction Type strings (Chase, BofA, Wells Fargo,
- * Amex, Capital One, Citi, Discover, Credit Unions).
+ * Amex, Capital One, Citi, Discover, USAA, Credit Unions).
  */
 export function inferTypeFromRaw(rawType: string): TransactionType | null {
   const normalized = rawType.trim().toLowerCase().replace(/[_-]+/g, ' ');
   if (!normalized) return null;
 
-  // Check explicit expense patterns first when combined phrases like "debit card" appear
   for (const re of EXPENSE_TYPE_PATTERNS) {
     if (re.test(normalized)) return 'expense';
   }
@@ -452,8 +515,16 @@ function detectFileSignConvention(
 }
 
 /**
+ * Returns true if a transaction description strongly matches a real-world deposit/income pattern
+ * (used by both CSV parsing and the Transactions Ledger "Audit & Fix Deposits" tool).
+ */
+export function looksLikeDepositDescription(description: string): boolean {
+  return INCOME_DESCRIPTION_PATTERNS.some((re) => re.test(description));
+}
+
+/**
  * Parses CSV text into validated Transaction candidates with accurate deposit/expense sign detection,
- * separate Debit/Credit column handling, and adaptive word-boundary keyword categorization.
+ * separate Debit/Credit column handling, headerless bank CSV support, and word-boundary categorization.
  */
 export function parseCsvTransactions(
   csvText: string,
@@ -461,29 +532,45 @@ export function parseCsvTransactions(
   options?: CsvParseOptions
 ): CsvParseResult {
   const matrix = parseRfc4180Csv(csvText);
-  if (matrix.length < 2) {
-    const emptyHeaders = matrix[0] ?? [];
+  if (matrix.length === 0) {
     return {
-      headers: emptyHeaders,
+      headers: [],
       headerRowIndex: 0,
-      columns: detectCsvColumns(emptyHeaders),
+      columns: detectCsvColumns([]),
       detectedSignConvention: 'bank_signed',
       appliedSignConvention: 'bank_signed',
       rows: [],
-      skippedRows: matrix.length === 0 ? [{ rowNumber: 1, reason: 'CSV file is empty' }] : [],
+      skippedRows: [{ rowNumber: 1, reason: 'CSV file is empty' }],
       autoCategorizedCount: 0,
     };
   }
 
-  const headerRowIndex = findHeaderRowIndex(matrix);
-  const headers = matrix[headerRowIndex]!;
-  const detectedColumns = detectCsvColumns(headers);
+  let headerRowIndex = findHeaderRowIndex(matrix);
+  let headers = matrix[headerRowIndex]!;
+  let detectedColumns = detectCsvColumns(headers);
+  let dataRows = matrix.slice(headerRowIndex + 1);
+
+  // Headerless bank CSV support (e.g., Wells Fargo): row 0 contains a date + amount instead of column titles
+  if (
+    detectedColumns.date === -1 &&
+    detectedColumns.amount === -1 &&
+    detectedColumns.debit === -1 &&
+    detectedColumns.credit === -1
+  ) {
+    const inferred = inferHeaderlessColumns(matrix);
+    if (inferred) {
+      headerRowIndex = -1;
+      const colCount = Math.max(...matrix.slice(0, 10).map((r) => r.length));
+      headers = Array.from({ length: colCount }, (_, i) => `Column ${i + 1}`);
+      detectedColumns = inferred;
+      dataRows = matrix;
+    }
+  }
+
   const columns: DetectedColumns = {
     ...detectedColumns,
     ...(options?.columnOverrides ?? {}),
   };
-
-  const dataRows = matrix.slice(headerRowIndex + 1);
   const detectedSignConvention = detectFileSignConvention(dataRows, columns);
   const appliedSignConvention: Exclude<CsvSignConvention, 'auto'> =
     options?.signConvention && options.signConvention !== 'auto'

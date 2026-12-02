@@ -278,6 +278,18 @@ export function renderSyncView(
               Clear All Data
             </button>
           </div>
+
+          <hr style="border:none;border-top:1px solid var(--border-hairline);margin:20px 0;" />
+
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+            <div>
+              <strong style="font-size:0.86rem;">App Build v2.6 (PWA)</strong>
+              <p class="card-subtitle">Force-refresh offline cache on iPhone/Android without losing your data</p>
+            </div>
+            <button type="button" class="btn btn--secondary btn--sm" id="btn-force-pwa-refresh">
+              Refresh App Version
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -536,5 +548,21 @@ export function renderSyncView(
         showToast('All data cleared — fresh scroll ready.', 'info');
       },
     });
+  });
+
+  container.querySelector('#btn-force-pwa-refresh')?.addEventListener('click', async () => {
+    try {
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.unregister()));
+      }
+      window.location.reload();
+    } catch {
+      window.location.reload();
+    }
   });
 }

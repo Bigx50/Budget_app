@@ -5,6 +5,7 @@ import {
   computeTransactionFingerprint,
   exportTransactionsToCsv,
   generateSampleCsvTemplate,
+  looksLikeDepositDescription,
   parseCsvTransactions,
   parseRfc4180Csv,
 } from '../src/utils/csv';
@@ -200,5 +201,57 @@ describe('Smart CSV Engine (RFC-4180, real bank/CC sign conventions, auto-catego
     });
     expect(overridden.rows[0]?.transaction.type).toBe('income');
     expect(overridden.rows[1]?.transaction.type).toBe('expense');
+  });
+
+  it('parses headerless Wells Fargo CSVs, Credit/Debit C/D codes, and Money In/Out columns', () => {
+    const headerlessWellsFargo = [
+      '"08/01/2026","-45.20","*","","STARBUCKS #104"',
+      '"08/02/2026","2500.00","*","","ACME PAYROLL DIR DEP"',
+    ].join('\n');
+    const wf = parseCsvTransactions(headerlessWellsFargo, DEFAULT_KEYWORD_RULES);
+    expect(wf.headerRowIndex).toBe(-1);
+    expect(wf.skippedRows).toHaveLength(0);
+    expect(wf.rows).toHaveLength(2);
+    expect(wf.rows[0]?.transaction.date).toBe('2026-08-01');
+    expect(wf.rows[0]?.transaction.type).toBe('expense');
+    expect(wf.rows[0]?.transaction.description).toBe('STARBUCKS #104');
+    expect(wf.rows[1]?.transaction.type).toBe('income');
+    expect(wf.rows[1]?.transaction.amount).toBe(2500);
+    expect(wf.rows[1]?.transaction.category).toBe('Salary');
+
+    const cdCsv = [
+      'Date,Description,Credit/Debit,Amount',
+      '"Aug 10, 2026",DIRECT DEPOSIT PAYROLL,C,3100.00',
+      '11-Aug-2026,SAFEWAY MARKET,D,92.40',
+      '"Aug 12, 2026",ATM CASH,WD,60.00',
+      '"Aug 13, 2026",SAVINGS INTEREST,INT,4.25',
+    ].join('\n');
+    const cd = parseCsvTransactions(cdCsv, DEFAULT_KEYWORD_RULES);
+    expect(cd.skippedRows).toHaveLength(0);
+    expect(cd.rows.map((r) => r.transaction.type)).toEqual([
+      'income',
+      'expense',
+      'expense',
+      'income',
+    ]);
+
+    const ukBankCsv = [
+      'Date,Description,Money Out,Money In',
+      '2026-08-15,EMPLOYER PAYROLL,,2400.00',
+      '2026-08-16,LOCAL GROCERY,58.10,',
+    ].join('\n');
+    const uk = parseCsvTransactions(ukBankCsv, DEFAULT_KEYWORD_RULES);
+    expect(uk.rows[0]?.transaction.type).toBe('income');
+    expect(uk.rows[0]?.transaction.amount).toBe(2400);
+    expect(uk.rows[1]?.transaction.type).toBe('expense');
+    expect(uk.rows[1]?.transaction.amount).toBe(58.1);
+  });
+
+  it('detects likely deposit descriptions for the Transactions Ledger deposit audit tool', () => {
+    expect(looksLikeDepositDescription('ACME CORP DIRECT DEP')).toBe(true);
+    expect(looksLikeDepositDescription('ZELLE PAYMENT FROM ALICE')).toBe(true);
+    expect(looksLikeDepositDescription('AMAZON.COM REFUND')).toBe(true);
+    expect(looksLikeDepositDescription('TRADER JOES #102')).toBe(false);
+    expect(looksLikeDepositDescription('SHELL OIL 57442')).toBe(false);
   });
 });

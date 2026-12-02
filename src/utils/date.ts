@@ -55,8 +55,36 @@ function isValidYmd(year: number, month: number, day: number): boolean {
   );
 }
 
+const MONTH_LOOKUP: Record<string, number> = {
+  jan: 1,
+  january: 1,
+  feb: 2,
+  february: 2,
+  mar: 3,
+  march: 3,
+  apr: 4,
+  april: 4,
+  may: 5,
+  jun: 6,
+  june: 6,
+  jul: 7,
+  july: 7,
+  aug: 8,
+  august: 8,
+  sep: 9,
+  sept: 9,
+  september: 9,
+  oct: 10,
+  october: 10,
+  nov: 11,
+  november: 11,
+  dec: 12,
+  december: 12,
+};
+
 /**
- * Normalizes YYYY-MM-DD, YYYY/MM/DD, MM/DD/YYYY, M/D/YYYY, or ISO timestamps into canonical YYYY-MM-DD.
+ * Normalizes YYYY-MM-DD, YYYY/MM/DD, MM/DD/YYYY, M/D/YYYY, "Oct 15, 2026", "15-Oct-2026",
+ * or ISO timestamps into canonical YYYY-MM-DD.
  */
 export function normalizeDate(raw: string): string | null {
   const trimmed = raw.trim();
@@ -75,13 +103,39 @@ export function normalizeDate(raw: string): string | null {
   }
 
   // US format: MM/DD/YYYY or MM-DD-YYYY (supports 2-digit year as 20xx)
-  const usMatch = /^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})$/.exec(trimmed);
+  const usMatch = /^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})(?:\s.*)?$/.exec(trimmed);
   if (usMatch) {
     const m = Number(usMatch[1]);
     const d = Number(usMatch[2]);
     let y = Number(usMatch[3]);
     if (y < 100) y += 2000;
     if (isValidYmd(y, m, d)) {
+      return `${y}-${pad2(m)}-${pad2(d)}`;
+    }
+    return null;
+  }
+
+  // Text month: "Oct 15, 2026" or "October 15 2026"
+  const mdyText = /^([a-zA-Z]{3,9})\.?\s+(\d{1,2})(?:,)?\s+(\d{2,4})$/.exec(trimmed);
+  if (mdyText) {
+    const m = MONTH_LOOKUP[mdyText[1]!.toLowerCase()];
+    const d = Number(mdyText[2]);
+    let y = Number(mdyText[3]);
+    if (y < 100) y += 2000;
+    if (m && isValidYmd(y, m, d)) {
+      return `${y}-${pad2(m)}-${pad2(d)}`;
+    }
+    return null;
+  }
+
+  // Day-Month-Year text: "15-Oct-2026" or "15 Oct 2026"
+  const dmyText = /^(\d{1,2})[-\s]+([a-zA-Z]{3,9})\.?[-\s]+(\d{2,4})$/.exec(trimmed);
+  if (dmyText) {
+    const d = Number(dmyText[1]);
+    const m = MONTH_LOOKUP[dmyText[2]!.toLowerCase()];
+    let y = Number(dmyText[3]);
+    if (y < 100) y += 2000;
+    if (m && isValidYmd(y, m, d)) {
       return `${y}-${pad2(m)}-${pad2(d)}`;
     }
     return null;

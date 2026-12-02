@@ -214,4 +214,57 @@ describe('AppStore state engine, adaptive learning, CSV dedupe & layout persiste
     expect(reloaded.getState().transactions[0]?.category).toBe('Other');
     expect(reloaded.getState().budgets['Tea House']).toBeUndefined();
   });
+
+  it('flips single and bulk transaction types cleanly between Expense and Income', () => {
+    const store = new AppStore();
+    const t1 = store.addTransaction({
+      date: '2026-08-01',
+      type: 'expense',
+      category: 'Other',
+      description: 'ACME CORP PAYROLL',
+      amount: 3200,
+      account: 'Checking',
+      notes: '',
+    }).transaction;
+    const t2 = store.addTransaction({
+      date: '2026-08-03',
+      type: 'expense',
+      category: 'Dining',
+      description: 'ZELLE FROM ALICE',
+      amount: 150,
+      account: 'Checking',
+      notes: '',
+    }).transaction;
+    const t3 = store.addTransaction({
+      date: '2026-08-04',
+      type: 'expense',
+      category: 'Groceries',
+      description: 'TRADER JOES',
+      amount: 84.2,
+      account: 'Card',
+      notes: '',
+    }).transaction;
+
+    // 1-tap toggle flips Other -> Other Income and back
+    const flipped = store.toggleTransactionType(t1.id);
+    expect(flipped?.type).toBe('income');
+    expect(flipped?.category).toBe('Other Income');
+
+    const flippedBack = store.toggleTransactionType(t1.id);
+    expect(flippedBack?.type).toBe('expense');
+    expect(flippedBack?.category).toBe('Other');
+
+    // Bulk convert misclassified deposits to income in one pass
+    const convertedCount = store.bulkSetTransactionType([t1.id, t2.id], 'income');
+    expect(convertedCount).toBe(2);
+
+    const updated1 = store.getState().transactions.find((t) => t.id === t1.id)!;
+    const updated2 = store.getState().transactions.find((t) => t.id === t2.id)!;
+    const untouched3 = store.getState().transactions.find((t) => t.id === t3.id)!;
+    expect(updated1.type).toBe('income');
+    expect(updated1.category).toBe('Other Income');
+    expect(updated2.type).toBe('income');
+    expect(updated2.category).toBe('Dining');
+    expect(untouched3.type).toBe('expense');
+  });
 });

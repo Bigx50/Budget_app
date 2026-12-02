@@ -1,4 +1,5 @@
 import {
+  destroyAllCharts,
   renderCashFlowChart,
   renderCategoryDoughnut,
   renderDailyTrendChart,
@@ -141,6 +142,8 @@ function renderInsightsSection(store: AppStore): string {
   `;
 }
 
+let cashFlowViewMode: 'chart' | 'table' = 'chart';
+
 function renderChartsSection(store: AppStore): string {
   const state = store.getState();
   const ui = store.getUi();
@@ -172,18 +175,109 @@ function renderChartsSection(store: AppStore): string {
           .join('')
       : `<p class="card-subtitle">No categorized expenses in this period yet (・_・;)</p>`;
 
+  const reversedMonths = [...monthlySeries].reverse();
+  const monthlyTableHtml =
+    reversedMonths.length > 0
+      ? `<div class="monthly-desktop">
+           <div class="table-wrap" style="max-height:290px;">
+             <table class="ledger-table">
+               <thead>
+                 <tr>
+                   <th>Month</th>
+                   <th class="is-right">Deposits</th>
+                   <th class="is-right">Expenses</th>
+                   <th class="is-right">Net</th>
+                 </tr>
+               </thead>
+               <tbody>
+                 ${reversedMonths
+                   .map((m) => {
+                     const isSelected = ui.selectedPeriod === m.monthKey;
+                     return `
+                       <tr
+                         data-select-month="${escapeHtml(m.monthKey)}"
+                         style="cursor:pointer;${isSelected ? 'background:var(--washi-hover);font-weight:600;' : ''}"
+                         title="Click to inspect ${escapeHtml(formatMonthLabel(m.monthKey))}"
+                       >
+                         <td>
+                           ${escapeHtml(formatMonthLabel(m.monthKey, true))}
+                           <div class="ledger-notes">${m.incomeCount} in • ${m.expenseCount} out</div>
+                         </td>
+                         <td class="is-right money tone-pine">${formatCurrency(m.income)}</td>
+                         <td class="is-right money tone-vermilion">${formatCurrency(m.expenses)}</td>
+                         <td class="is-right money ${m.net >= 0 ? 'tone-pine' : 'tone-vermilion'}">
+                           <strong>${formatCurrency(m.net, { signed: m.net !== 0 })}</strong>
+                         </td>
+                       </tr>
+                     `;
+                   })
+                   .join('')}
+               </tbody>
+             </table>
+           </div>
+         </div>
+         <div class="monthly-mobile-list">
+           ${reversedMonths
+             .map((m) => {
+               const isSelected = ui.selectedPeriod === m.monthKey;
+               return `
+                 <button
+                   type="button"
+                   class="monthly-mobile-card ${isSelected ? 'is-selected' : ''}"
+                   data-select-month="${escapeHtml(m.monthKey)}"
+                 >
+                   <div class="monthly-mobile-card__top">
+                     <div>
+                       <span class="monthly-mobile-card__title">${escapeHtml(
+                         formatMonthLabel(m.monthKey, true)
+                       )}</span>
+                       <span class="ledger-notes"> • ${m.incomeCount} in • ${m.expenseCount} out</span>
+                     </div>
+                     <strong class="money ${m.net >= 0 ? 'tone-pine' : 'tone-vermilion'}">
+                       ${formatCurrency(m.net, { signed: m.net !== 0 })}
+                     </strong>
+                   </div>
+                   <div class="monthly-mobile-card__sub">
+                     <span>In: <strong class="money tone-pine">${formatCurrency(m.income)}</strong></span>
+                     <span>Out: <strong class="money tone-vermilion">${formatCurrency(m.expenses)}</strong></span>
+                   </div>
+                 </button>
+               `;
+             })
+             .join('')}
+         </div>`
+      : '';
+
   return `
     <div class="two-col-grid">
       <div class="card">
         <div class="card-header">
           <div>
             <h2 class="card-title">Cash Flow Trend</h2>
-            <p class="card-subtitle">All-time monthly Income, Expenses, and Net Savings</p>
+            <p class="card-subtitle">${
+              cashFlowViewMode === 'chart'
+                ? 'All-time monthly Income, Expenses, and Net Savings'
+                : 'Tap any month row to inspect that month'
+            }</p>
           </div>
+          ${
+            monthlySeries.length > 0
+              ? `<div class="segmented" role="group" aria-label="Cash flow display mode">
+                   <button type="button" class="segmented__btn ${
+                     cashFlowViewMode === 'chart' ? 'is-active' : ''
+                   }" data-cf-mode="chart">Chart</button>
+                   <button type="button" class="segmented__btn ${
+                     cashFlowViewMode === 'table' ? 'is-active' : ''
+                   }" data-cf-mode="table">By Month</button>
+                 </div>`
+              : ''
+          }
         </div>
         ${
           monthlySeries.length > 0
-            ? `<div class="chart-canvas-wrap"><canvas id="chart-cashflow"></canvas></div>`
+            ? cashFlowViewMode === 'chart'
+              ? `<div class="chart-canvas-wrap"><canvas id="chart-cashflow"></canvas></div>`
+              : monthlyTableHtml
             : `<div class="empty-state">
                  <div class="empty-state__kaomoji kaomoji">(・_・;)</div>
                  <p class="empty-state__desc">Add transactions across one or more months to reveal your cash flow trend.</p>
@@ -409,11 +503,13 @@ export function renderOverviewView(container: HTMLElement, store: AppStore): voi
         ? 'badge--pine'
         : 'badge--neutral';
   const savingsTone =
-    summary.netCashFlow < 0
-      ? 'tone-vermilion'
-      : summary.savingsRatePct >= 20
-        ? 'tone-pine'
-        : 'tone-indigo';
+    summary.totalIncome <= 0
+      ? 'tone-muted'
+      : summary.netCashFlow < 0
+        ? 'tone-vermilion'
+        : summary.savingsRatePct >= 20
+          ? 'tone-pine'
+          : 'tone-indigo';
   const savingsDisplay = formatSavingsRateDisplay(summary);
   const expenseRatioText = formatExpenseOfIncomeDisplay(summary);
 
@@ -492,9 +588,14 @@ export function renderOverviewView(container: HTMLElement, store: AppStore): voi
             <span class="kpi-label">Total Income</span>
           </div>
           <div class="kpi-value money tone-pine">${formatCurrency(summary.totalIncome)}</div>
-          <div class="kpi-sub">${summary.incomeCount} ${
-            summary.incomeCount === 1 ? 'deposit' : 'deposits'
-          }</div>
+          <div class="kpi-sub">
+            ${summary.incomeCount} ${summary.incomeCount === 1 ? 'deposit' : 'deposits'}
+            ${
+              summary.incomeCount === 0 && summary.expenseCount > 0
+                ? ` • <button type="button" data-goto-tab="transactions" style="border:none;background:none;padding:0;color:var(--indigo-ink);text-decoration:underline;font-size:inherit;">Audit ledger →</button>`
+                : ''
+            }
+          </div>
         </article>
 
         <article class="kpi-card">
@@ -521,7 +622,9 @@ export function renderOverviewView(container: HTMLElement, store: AppStore): voi
                 : summary.netCashFlow >= 0
                   ? 'Positive net savings (*^▽^*)'
                   : `Deficit of ${formatCurrency(Math.abs(summary.netCashFlow))} (╥﹏╥)`
-              : 'Zero-guarded until income logged'
+              : summary.totalExpenses > 0
+                ? 'No deposits logged in this period'
+                : 'Zero-guarded until income logged'
           }</div>
         </article>
       </div>
@@ -552,6 +655,28 @@ export function renderOverviewView(container: HTMLElement, store: AppStore): voi
     el.addEventListener('click', () => {
       const tab = el.dataset.gotoTab as Parameters<AppStore['setActiveTab']>[0];
       if (tab) store.setActiveTab(tab);
+    });
+  });
+
+  container.querySelectorAll<HTMLButtonElement>('[data-cf-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.cfMode as 'chart' | 'table';
+      if (mode && mode !== cashFlowViewMode) {
+        cashFlowViewMode = mode;
+        destroyAllCharts();
+        renderOverviewView(container, store);
+      }
+    });
+  });
+
+  container.querySelectorAll<HTMLElement>('[data-select-month]').forEach((row) => {
+    row.addEventListener('click', () => {
+      if (store.getUi().isCustomizingLayout) return;
+      const monthKey = row.dataset.selectMonth;
+      if (monthKey) {
+        store.setSelectedPeriod(monthKey);
+        showToast(`Viewing ${formatMonthLabel(monthKey)}`, 'info', 1800);
+      }
     });
   });
 

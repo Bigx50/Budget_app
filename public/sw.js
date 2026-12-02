@@ -1,11 +1,19 @@
-const CACHE_NAME = 'antigravity-budget-v5';
+const CACHE_NAME = 'antigravity-budget-v6';
 const CORE_ASSETS = ['./', './index.html', './manifest.json', './icons/favicon.svg'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(CORE_ASSETS))
+      .then((cache) =>
+        Promise.all(
+          CORE_ASSETS.map((asset) =>
+            fetch(new Request(asset, { cache: 'no-cache' }))
+              .then((res) => (res.ok ? cache.put(asset, res) : undefined))
+              .catch(() => undefined)
+          )
+        )
+      )
       .then(() => self.skipWaiting())
   );
 });
@@ -21,6 +29,12 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+});
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
@@ -33,7 +47,6 @@ self.addEventListener('fetch', (event) => {
     url.hostname.includes('gstatic.com') ||
     url.hostname.includes('firebaseapp.com')
   ) {
-    // Allow Google Fonts stylesheet/font caching separately
     if (url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com') {
       event.respondWith(
         caches.open(CACHE_NAME).then(async (cache) => {
@@ -52,18 +65,18 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first for HTML navigation so updates arrive promptly
+  // Always bypass HTTP cache on HTML navigation so iOS/Android PWAs pick up new deploys immediately
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      fetch(request.url, { cache: 'no-cache' })
         .then((response) => {
           if (response.ok) {
             const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+            caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy));
           }
           return response;
         })
-        .catch(async () => (await caches.match(request)) || (await caches.match('./index.html')))
+        .catch(async () => (await caches.match('./index.html')) || (await caches.match(request)))
     );
     return;
   }

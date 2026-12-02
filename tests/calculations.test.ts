@@ -3,6 +3,7 @@ import type { NetWorthAccount, Transaction } from '../src/types';
 import {
   computeBudgetStats,
   computeCreditUtilization,
+  computeMonthlyCashFlowSeries,
   computeNetWorthSummary,
   computePeriodSummary,
   computeSmartInsights,
@@ -314,5 +315,77 @@ describe('financial calculations & zero-denominator guards', () => {
     ]);
     expect(formatSavingsRateDisplay(summary).text).toBe('<-100%');
     expect(formatExpenseOfIncomeDisplay(summary)).toBe('345× income');
+  });
+
+  it('returns em-dash savings rate when expenses exist with $0 income, and tracks per-month counts', () => {
+    const emptySummary = computePeriodSummary([]);
+    expect(formatSavingsRateDisplay(emptySummary).text).toBe('0.0%');
+
+    const augOutflowsOnly: Transaction[] = [
+      {
+        id: 'a1',
+        date: '2026-08-05',
+        type: 'expense',
+        category: 'Housing',
+        description: 'Rent',
+        amount: 2000,
+        account: 'Checking',
+        notes: '',
+      },
+      {
+        id: 'a2',
+        date: '2026-08-10',
+        type: 'expense',
+        category: 'Dining',
+        description: 'Ramen',
+        amount: 42.5,
+        account: 'Card',
+        notes: '',
+      },
+    ];
+    const augSummary = computePeriodSummary(augOutflowsOnly);
+    expect(formatSavingsRateDisplay(augSummary).text).toBe('—');
+
+    const multiMonth: Transaction[] = [
+      ...augOutflowsOnly,
+      {
+        id: 's1',
+        date: '2026-09-01',
+        type: 'income',
+        category: 'Salary',
+        description: 'Payroll',
+        amount: 4500,
+        account: 'Checking',
+        notes: '',
+      },
+      {
+        id: 's2',
+        date: '2026-09-03',
+        type: 'expense',
+        category: 'Groceries',
+        description: 'Market',
+        amount: 250,
+        account: 'Card',
+        notes: '',
+      },
+    ];
+    const series = computeMonthlyCashFlowSeries(multiMonth);
+    expect(series).toHaveLength(2);
+    expect(series[0]).toEqual({
+      monthKey: '2026-08',
+      income: 0,
+      expenses: 2042.5,
+      net: -2042.5,
+      incomeCount: 0,
+      expenseCount: 2,
+    });
+    expect(series[1]).toEqual({
+      monthKey: '2026-09',
+      income: 4500,
+      expenses: 250,
+      net: 4250,
+      incomeCount: 1,
+      expenseCount: 1,
+    });
   });
 });

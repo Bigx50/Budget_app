@@ -60,6 +60,8 @@ export interface MonthlyCashFlowPoint {
   income: number;
   expenses: number;
   net: number;
+  incomeCount: number;
+  expenseCount: number;
 }
 
 export interface CategoryBreakdownItem {
@@ -334,16 +336,21 @@ export function computeCategoryBreakdown(
 export function computeMonthlyCashFlowSeries(
   allTransactions: readonly Transaction[]
 ): MonthlyCashFlowPoint[] {
-  const map = new Map<string, { income: number; expenses: number }>();
+  const map = new Map<
+    string,
+    { income: number; expenses: number; incomeCount: number; expenseCount: number }
+  >();
 
   for (const tx of allTransactions) {
     const mk = getMonthKey(tx.date);
-    const entry = map.get(mk) ?? { income: 0, expenses: 0 };
+    const entry = map.get(mk) ?? { income: 0, expenses: 0, incomeCount: 0, expenseCount: 0 };
     const cents = toCents(Math.abs(tx.amount));
     if (tx.type === 'income') {
       entry.income += cents;
+      entry.incomeCount += 1;
     } else {
       entry.expenses += cents;
+      entry.expenseCount += 1;
     }
     map.set(mk, entry);
   }
@@ -355,6 +362,8 @@ export function computeMonthlyCashFlowSeries(
       income: fromCents(vals.income),
       expenses: fromCents(vals.expenses),
       net: fromCents(vals.income - vals.expenses),
+      incomeCount: vals.incomeCount,
+      expenseCount: vals.expenseCount,
     }));
 }
 
@@ -475,7 +484,9 @@ export function formatSavingsRateDisplay(summary: PeriodSummary): {
   exactTitle: string;
 } {
   if (summary.totalIncome <= 0) {
-    return { text: '0.0%', exactTitle: '0.0% (No income logged in this period)' };
+    return summary.totalExpenses > 0
+      ? { text: '—', exactTitle: 'No deposits logged in this period' }
+      : { text: '0.0%', exactTitle: '0.0% (No transactions logged yet)' };
   }
   const exact = `${summary.savingsRatePct.toFixed(1)}%`;
   if (summary.savingsRatePct < -100) {
