@@ -25,6 +25,7 @@ interface NavSpec {
   title: string;
   subtitle: string;
   iconSvg: string;
+  hiddenInNav?: boolean;
 }
 
 const NAV_ITEMS: readonly NavSpec[] = [
@@ -63,20 +64,23 @@ const NAV_ITEMS: readonly NavSpec[] = [
   {
     id: 'csv',
     label: 'CSV & Rules',
-    mobileLabel: 'CSV',
-    title: 'CSV Engine & Keyword Rules',
-    subtitle: 'RFC-4180 import/export, duplicate protection & adaptive rule manager',
+    mobileLabel: 'Settings',
+    title: 'Settings — CSV & Rules',
+    subtitle: 'RFC-4180 import/export, Excel reports, duplicate protection & adaptive rule manager',
     iconSvg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>`,
+    hiddenInNav: true,
   },
   {
     id: 'sync',
-    label: 'Sync & Vault',
-    mobileLabel: 'Sync',
-    title: 'Cross-Device Sync',
-    subtitle: 'Computer ↔ Cell Phone sync via Firebase Cloud Firestore or AGB2 tokens',
-    iconSvg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>`,
+    label: 'Settings',
+    mobileLabel: 'Settings',
+    title: 'Settings',
+    subtitle: 'Cross-device sync, CSV & adaptive rules, Excel reports, backups & reset',
+    iconSvg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`,
   },
 ];
+
+const PRIMARY_NAV_ITEMS = NAV_ITEMS.filter((item) => !item.hiddenInNav);
 
 function getSyncPillLabel(status: string, email: string | null): string {
   switch (status) {
@@ -129,7 +133,7 @@ function bootstrap(): void {
         </div>
 
         <nav class="sidebar-nav" id="sidebar-nav">
-          ${NAV_ITEMS.map(
+          ${PRIMARY_NAV_ITEMS.map(
             (item) => `
             <button type="button" class="nav-item" data-nav-tab="${item.id}">
               ${item.iconSvg}
@@ -180,7 +184,7 @@ function bootstrap(): void {
 
       <nav class="mobile-nav" aria-label="Mobile Navigation">
         <div class="mobile-nav-grid">
-          ${NAV_ITEMS.map(
+          ${PRIMARY_NAV_ITEMS.map(
             (item) => `
             <button type="button" class="mobile-nav-btn" data-nav-tab="${item.id}">
               ${item.iconSvg}
@@ -201,6 +205,39 @@ function bootstrap(): void {
   const syncDot = appRoot.querySelector<HTMLElement>('#sidebar-sync-dot')!;
   const syncLabel = appRoot.querySelector<HTMLElement>('#sidebar-sync-label')!;
 
+  const renderSettingsShell = (activeSubTab: 'sync' | 'csv'): HTMLElement => {
+    workspace.innerHTML = `
+      <div class="settings-subnav" role="tablist" aria-label="Settings sections">
+        <div class="segmented">
+          <button
+            type="button"
+            role="tab"
+            aria-selected="${activeSubTab === 'sync' ? 'true' : 'false'}"
+            class="segmented__btn ${activeSubTab === 'sync' ? 'is-active' : ''}"
+            data-settings-tab="sync"
+          >Sync &amp; Vault</button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected="${activeSubTab === 'csv' ? 'true' : 'false'}"
+            class="segmented__btn ${activeSubTab === 'csv' ? 'is-active' : ''}"
+            data-settings-tab="csv"
+          >CSV &amp; Rules</button>
+        </div>
+      </div>
+      <div id="settings-panel-host"></div>
+    `;
+
+    workspace.querySelectorAll<HTMLButtonElement>('[data-settings-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.settingsTab as AppTab;
+        if (next) store.setActiveTab(next);
+      });
+    });
+
+    return workspace.querySelector<HTMLElement>('#settings-panel-host')!;
+  };
+
   const render = (): void => {
     const state = store.getState();
     const ui = store.getUi();
@@ -211,9 +248,10 @@ function bootstrap(): void {
     )}</span><span class="topbar-title-mobile">${escapeHtml(activeNav.mobileLabel)}</span>`;
     subtitleEl.textContent = activeNav.subtitle;
 
-    // Update active nav styling
+    // Update active nav styling (CSV & Rules lives under Settings)
+    const highlightedPrimaryTab: AppTab = ui.activeTab === 'csv' ? 'sync' : ui.activeTab;
     appRoot.querySelectorAll<HTMLElement>('[data-nav-tab]').forEach((el) => {
-      el.classList.toggle('is-active', el.dataset.navTab === ui.activeTab);
+      el.classList.toggle('is-active', el.dataset.navTab === highlightedPrimaryTab);
     });
 
     // Show global period filter where period-scoped
@@ -260,10 +298,10 @@ function bootstrap(): void {
         renderNetWorthView(workspace, store);
         break;
       case 'csv':
-        renderCsvRulesView(workspace, store);
+        renderCsvRulesView(renderSettingsShell('csv'), store);
         break;
       case 'sync':
-        renderSyncView(workspace, store, firebaseEngine);
+        renderSyncView(renderSettingsShell('sync'), store, firebaseEngine);
         break;
     }
   };
