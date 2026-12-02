@@ -228,10 +228,10 @@ function bootstrap(): void {
 
     periodSelect.innerHTML = [
       ...months.map((m) => {
-        const suffix = m === currentMonth ? ' • Current' : '';
+        const suffix = m === currentMonth ? ' ★' : '';
         return `<option value="${escapeHtml(m)}" ${
           ui.selectedPeriod === m ? 'selected' : ''
-        }>${escapeHtml(formatMonthLabel(m, true))}${suffix} (${escapeHtml(m)})</option>`;
+        }>${escapeHtml(formatMonthLabel(m, true))}${suffix}</option>`;
       }),
       `<option value="all" ${ui.selectedPeriod === 'all' ? 'selected' : ''}>All Months</option>`,
     ].join('');

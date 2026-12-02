@@ -466,6 +466,41 @@ export function getSavingsKaomoji(summary: PeriodSummary): string {
   return '(・_・;)';
 }
 
+/**
+ * Formats Savings Rate cleanly for KPI display, avoiding jarring extreme ratios like -34425.6%
+ * when income is tiny relative to expenses (e.g., a month with only a small refund or credit-card spend).
+ */
+export function formatSavingsRateDisplay(summary: PeriodSummary): {
+  text: string;
+  exactTitle: string;
+} {
+  if (summary.totalIncome <= 0) {
+    return { text: '0.0%', exactTitle: '0.0% (No income logged in this period)' };
+  }
+  const exact = `${summary.savingsRatePct.toFixed(1)}%`;
+  if (summary.savingsRatePct < -100) {
+    return {
+      text: '<-100%',
+      exactTitle: `Exact savings rate: ${exact}`,
+    };
+  }
+  return { text: exact, exactTitle: exact };
+}
+
+/**
+ * Formats Expense-to-Income ratio cleanly for KPI subtitles (e.g., "37.1% of income" or "345× income").
+ */
+export function formatExpenseOfIncomeDisplay(summary: PeriodSummary): string {
+  if (summary.totalIncome <= 0) {
+    return summary.expenseCount > 0 ? 'no income logged' : '0.0% of income';
+  }
+  if (summary.expenseOfIncomePct > 999) {
+    const multiple = Math.round(summary.totalExpenses / summary.totalIncome);
+    return `${multiple}× income`;
+  }
+  return `${summary.expenseOfIncomePct.toFixed(1)}% of income`;
+}
+
 export function computeFilteredTotals(transactions: readonly Transaction[]): {
   income: number;
   expenses: number;

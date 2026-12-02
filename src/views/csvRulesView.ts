@@ -9,6 +9,7 @@ import {
   parseCsvTransactions,
   type CsvParseResult,
   type CsvSignConvention,
+  type DetectedColumns,
 } from '../utils/csv';
 import { formatCurrency } from '../utils/currency';
 import { formatMonthLabel, getTodayIso } from '../utils/date';
@@ -19,6 +20,7 @@ interface PendingCsvState {
   filename: string;
   rawText: string;
   signConvention: CsvSignConvention;
+  columnOverrides: Partial<DetectedColumns>;
   rowTypeOverrides: Map<number, TransactionType>;
 }
 
@@ -60,6 +62,18 @@ function buildEffectiveRows(
   });
 }
 
+function buildColumnSelectOptions(headers: readonly string[], selectedIdx: number): string {
+  return [
+    `<option value="-1" ${selectedIdx === -1 ? 'selected' : ''}>— None —</option>`,
+    ...headers.map(
+      (h, idx) =>
+        `<option value="${idx}" ${idx === selectedIdx ? 'selected' : ''}>Col ${idx + 1}: ${escapeHtml(
+          h || '(blank)'
+        )}</option>`
+    ),
+  ].join('');
+}
+
 function renderCsvPreview(host: HTMLElement, store: AppStore): void {
   const previewBox = host.querySelector<HTMLElement>('#csv-preview-container');
   if (!previewBox) return;
@@ -71,6 +85,7 @@ function renderCsvPreview(host: HTMLElement, store: AppStore): void {
 
   const parsed = parseCsvTransactions(pendingCsv.rawText, store.getState().keywordRules, {
     signConvention: pendingCsv.signConvention,
+    columnOverrides: pendingCsv.columnOverrides,
   });
   const effectiveRows = buildEffectiveRows(parsed, pendingCsv.rowTypeOverrides);
 
@@ -109,6 +124,38 @@ function renderCsvPreview(host: HTMLElement, store: AppStore): void {
     parsed.columns.account >= 0 ? `Account: "${parsed.headers[parsed.columns.account]}"` : null,
   ].filter(Boolean);
 
+  const columnRemapperHtml =
+    parsed.headers.length > 0
+      ? `<details class="details-toggle" style="margin-top:0;">
+           <summary>Adjust Detected Columns (${parsed.headers.length} columns found)</summary>
+           <div class="form-grid" style="margin-top:10px;">
+             ${(
+               [
+                 ['date', 'Date'],
+                 ['description', 'Description / Merchant'],
+                 ['amount', 'Amount (Single Column)'],
+                 ['type', 'Type / Dr-Cr'],
+                 ['debit', 'Debit / Withdrawal'],
+                 ['credit', 'Credit / Deposit'],
+                 ['category', 'Category'],
+                 ['account', 'Account'],
+               ] as [keyof DetectedColumns, string][]
+             )
+               .map(
+                 ([colKey, label]) => `
+                 <div class="field">
+                   <label class="field-label" for="map-col-${colKey}">${label}</label>
+                   <select id="map-col-${colKey}" class="select" data-col-map="${colKey}">
+                     ${buildColumnSelectOptions(parsed.headers, parsed.columns[colKey])}
+                   </select>
+                 </div>
+               `
+               )
+               .join('')}
+           </div>
+         </details>`
+      : '';
+
   const skippedDetailsHtml =
     parsed.skippedRows.length > 0
       ? `<details class="details-toggle" style="margin-top:0;">
@@ -138,7 +185,14 @@ function renderCsvPreview(host: HTMLElement, store: AppStore): void {
             ${parsed.skippedRows.length > 0 ? ` • ${parsed.skippedRows.length} skipped` : ''}
           </p>
         </div>
-        <button type="button" class="btn btn--ghost btn--sm" id="btn-csv-clear-preview">Clear Preview</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          ${
+            effectiveRows.length > 0
+              ? `<button type="button" class="btn btn--secondary btn--sm" id="btn-csv-flip-all">Flip All Types ⇄</button>`
+              : ''
+          }
+          <button type="button" class="btn btn--ghost btn--sm" id="btn-csv-clear-preview">Clear Preview</button>
+        </div>
       </div>
 
       <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;justify-content:space-between;">
@@ -189,6 +243,7 @@ function renderCsvPreview(host: HTMLElement, store: AppStore): void {
           : ''
       }
 
+      ${columnRemapperHtml}
       ${skippedDetailsHtml}
 
       ${
@@ -274,6 +329,30 @@ function renderCsvPreview(host: HTMLElement, store: AppStore): void {
   previewBox.querySelector('#btn-csv-clear-preview')?.addEventListener('click', () => {
     pendingCsv = null;
     renderCsvPreview(host, store);
+  });
+
+  previewBox.querySelector('#btn-csv-flip-all')?.addEventListener('click', () => {
+    if (!pendingCsv) return;
+    for (const r of effectiveRows) {
+      pendingCsv.rowTypeOverrides.set(
+        r.rowNumber,
+        r.transaction.type === 'income' ? 'expense' : 'income'
+      );
+    }
+    renderCsvPreview(host, store);
+  });
+
+  previewBox.querySelectorAll<HTMLSelectElement>('[data-col-map]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      if (!pendingCsv) return;
+      const key = sel.dataset.colMap as keyof DetectedColumns;
+      pendingCsv.columnOverrides = {
+        ...pendingCsv.columnOverrides,
+        [key]: Number(sel.value),
+      };
+      pendingCsv.rowTypeOverrides.clear();
+      renderCsvPreview(host, store);
+    });
   });
 
   previewBox
@@ -518,6 +597,7 @@ export function renderCsvRulesView(container: HTMLElement, store: AppStore): voi
         filename: file.name,
         rawText: String(reader.result ?? ''),
         signConvention: 'auto',
+        columnOverrides: {},
         rowTypeOverrides: new Map(),
       };
       renderCsvPreview(container, store);

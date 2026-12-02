@@ -175,4 +175,30 @@ describe('Smart CSV Engine (RFC-4180, real bank/CC sign conventions, auto-catego
     expect(exported).toContain('"\'=HYPERLINK(""bad""), Trader Joe"');
     expect(exported).toContain('"Note with ""quotes"""');
   });
+
+  it('handles negative values inside a split Debit column as expenses and honors manual signConvention overrides', () => {
+    const negDebitCsv = [
+      'Date,Description,Debit,Credit',
+      '2026-10-01,WHOLE FOODS MARKET,-94.50,',
+      '2026-10-02,SHELL STATION,-42.10,',
+      '2026-10-03,ELECTRONIC DEPOSIT PAYROLL,,2850.00',
+    ].join('\n');
+
+    const splitParsed = parseCsvTransactions(negDebitCsv, DEFAULT_KEYWORD_RULES);
+    expect(splitParsed.rows[0]?.transaction.type).toBe('expense');
+    expect(splitParsed.rows[1]?.transaction.type).toBe('expense');
+    expect(splitParsed.rows[2]?.transaction.type).toBe('income');
+
+    // Manual signConvention override must govern single-Amount rows cleanly
+    const overrideCsv = [
+      'Date,Description,Type,Amount',
+      '2026-10-05,ACME PAYROLL,Debit,2500.00',
+      '2026-10-06,COFFEE SHOP,Debit,-6.50',
+    ].join('\n');
+    const overridden = parseCsvTransactions(overrideCsv, DEFAULT_KEYWORD_RULES, {
+      signConvention: 'bank_signed',
+    });
+    expect(overridden.rows[0]?.transaction.type).toBe('income');
+    expect(overridden.rows[1]?.transaction.type).toBe('expense');
+  });
 });

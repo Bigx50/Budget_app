@@ -344,8 +344,10 @@
   }
 
   .topbar {
-    padding: 10px 14px;
+    padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 10px;
     gap: 10px;
+    background: rgba(244, 240, 230, 0.96);
+    box-shadow: 0 1px 0 var(--border-hairline), 0 4px 12px -10px rgba(28, 27, 24, 0.16);
   }
 
   .page-title {
@@ -359,7 +361,7 @@
   }
 
   .workspace-content {
-    padding: 16px 14px 28px;
+    padding: 18px 14px 28px;
   }
 
   .mobile-nav {
@@ -373,8 +375,9 @@
   }
 
   .period-select {
-    max-width: 136px;
-    font-size: 0.82rem;
-    padding: 7px 26px 7px 9px;
+    max-width: 164px;
+    min-width: 110px;
+    font-size: 0.84rem;
+    padding: 7px 26px 7px 10px;
   }
 }

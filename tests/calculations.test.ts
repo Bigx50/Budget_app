@@ -7,6 +7,8 @@ import {
   computePeriodSummary,
   computeSmartInsights,
   computeSpendingPatterns,
+  formatExpenseOfIncomeDisplay,
+  formatSavingsRateDisplay,
 } from '../src/utils/calculations';
 
 describe('financial calculations & zero-denominator guards', () => {
@@ -285,5 +287,32 @@ describe('financial calculations & zero-denominator guards', () => {
       },
     ]);
     expect(debtOnly.debtToAssetRatioPct).toBeNull();
+  });
+
+  it('formats extreme deficit ratios cleanly (<-100% and 345× income instead of -34425.6%)', () => {
+    const summary = computePeriodSummary([
+      {
+        id: '1',
+        date: '2026-10-01',
+        type: 'income',
+        category: 'Refund',
+        description: 'Small credit',
+        amount: 29.94,
+        account: 'Card',
+        notes: '',
+      },
+      {
+        id: '2',
+        date: '2026-10-02',
+        type: 'expense',
+        category: 'Other',
+        description: 'Monthly spend',
+        amount: 10336.96,
+        account: 'Card',
+        notes: '',
+      },
+    ]);
+    expect(formatSavingsRateDisplay(summary).text).toBe('<-100%');
+    expect(formatExpenseOfIncomeDisplay(summary)).toBe('345× income');
   });
 });

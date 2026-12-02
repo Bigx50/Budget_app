@@ -15,6 +15,8 @@ import {
   computeSmartInsights,
   computeSpendingPatterns,
   filterTransactionsByPeriod,
+  formatExpenseOfIncomeDisplay,
+  formatSavingsRateDisplay,
   getSavingsKaomoji,
 } from '../utils/calculations';
 import { formatCurrency, formatPercent } from '../utils/currency';
@@ -400,12 +402,20 @@ export function renderOverviewView(container: HTMLElement, store: AppStore): voi
     : '';
 
   const netTone = summary.netCashFlow >= 0 ? 'tone-pine' : 'tone-vermilion';
+  const kaomojiBadgeClass =
+    summary.netCashFlow < 0
+      ? 'badge--vermilion'
+      : summary.netCashFlow > 0
+        ? 'badge--pine'
+        : 'badge--neutral';
   const savingsTone =
     summary.netCashFlow < 0
       ? 'tone-vermilion'
       : summary.savingsRatePct >= 20
         ? 'tone-pine'
         : 'tone-indigo';
+  const savingsDisplay = formatSavingsRateDisplay(summary);
+  const expenseRatioText = formatExpenseOfIncomeDisplay(summary);
 
   const sectionRenderers: Record<DashboardSectionId, () => string> = {
     networth_snapshot: () => renderNetWorthSnapshotSection(store),
@@ -453,7 +463,7 @@ export function renderOverviewView(container: HTMLElement, store: AppStore): voi
                 : `Period: ${escapeHtml(formatMonthLabel(ui.selectedPeriod))}`
             }
           </span>
-          <span class="badge badge--pine kaomoji">${escapeHtml(kaomoji)}</span>
+          <span class="badge ${kaomojiBadgeClass} kaomoji">${escapeHtml(kaomoji)}</span>
         </div>
         <button
           type="button"
@@ -469,7 +479,7 @@ export function renderOverviewView(container: HTMLElement, store: AppStore): voi
         <article class="kpi-card">
           <div class="kpi-card__top">
             <span class="kpi-label">Net Cash Flow</span>
-            <span class="kaomoji tone-muted">${escapeHtml(kaomoji)}</span>
+            <span class="kaomoji ${summary.netCashFlow < 0 ? 'tone-vermilion' : 'tone-muted'}">${escapeHtml(kaomoji)}</span>
           </div>
           <div class="kpi-value money ${netTone}">${formatCurrency(summary.netCashFlow, {
             signed: summary.netCashFlow !== 0,
@@ -494,21 +504,23 @@ export function renderOverviewView(container: HTMLElement, store: AppStore): voi
           <div class="kpi-value money tone-vermilion">${formatCurrency(summary.totalExpenses)}</div>
           <div class="kpi-sub">${summary.expenseCount} ${
             summary.expenseCount === 1 ? 'outflow' : 'outflows'
-          } • ${summary.expenseOfIncomePct.toFixed(1)}% of income</div>
+          } • ${escapeHtml(expenseRatioText)}</div>
         </article>
 
         <article class="kpi-card">
           <div class="kpi-card__top">
             <span class="kpi-label">Savings Rate</span>
           </div>
-          <div class="kpi-value tabular ${savingsTone}">${summary.savingsRatePct.toFixed(1)}%</div>
+          <div class="kpi-value tabular ${savingsTone}" title="${escapeHtml(
+            savingsDisplay.exactTitle
+          )}">${escapeHtml(savingsDisplay.text)}</div>
           <div class="kpi-sub">${
             summary.totalIncome > 0
               ? summary.savingsRatePct >= 20
                 ? 'Strong momentum (◕‿◕✿)'
                 : summary.netCashFlow >= 0
                   ? 'Positive net savings (*^▽^*)'
-                  : 'Spending exceeds income (╥﹏╥)'
+                  : `Deficit of ${formatCurrency(Math.abs(summary.netCashFlow))} (╥﹏╥)`
               : 'Zero-guarded until income logged'
           }</div>
         </article>

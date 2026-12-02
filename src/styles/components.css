@@ -303,8 +303,8 @@
 }
 
 .kaomoji {
-  font-family: var(--font-sans);
-  font-weight: 500;
+  font-family: 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', var(--font-sans);
+  font-weight: 600;
   letter-spacing: 0;
   white-space: nowrap;
 }

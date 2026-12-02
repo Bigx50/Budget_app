@@ -304,7 +304,7 @@ function findHeaderRowIndex(matrix: string[][]): number {
 
 const INCOME_TYPE_PATTERNS: readonly RegExp[] = [
   /^(?:income|credit|cr|deposit|inflow|\+)$/i,
-  /\b(?:deposit|direct\s*dep(?:osit)?|ach\s*credit|misc\s*credit|credit\s*memo|inflow|income)\b/i,
+  /\b(?:deposit|direct\s*dep(?:osit)?|electronic\s*dep(?:osit)?|external\s*dep(?:osit)?|remote\s*dep(?:osit)?|ach\s*credit|eft\s*credit|p2p\s*credit|zelle\s*credit|misc\s*credit|credit\s*memo|incoming\s*wire|funds\s*received|payment\s*received|inflow|income)\b/i,
   /\b(?:refund|return|rebate|reimbursement|cash\s*back|cashback|dividend|interest(?:\s+(?:paid|earned|credit))?|payroll|salary|transfer\s+in)\b/i,
 ];
 
@@ -360,7 +360,7 @@ const INCOME_CATEGORY_HINTS = new Set([
 ]);
 
 const INCOME_DESCRIPTION_PATTERNS: readonly RegExp[] = [
-  /\b(?:direct\s*dep(?:osit)?|dir\s*dep|payroll|paycheck|salary|ach\s*credit|mobile\s*deposit|check\s*deposit|atm\s*deposit|wire\s*(?:in|credit)|zelle\s+(?:payment\s+)?from|venmo\s+cash\s*out|tax\s+refund|reimbursement|interest\s+(?:paid|earned|payment|credit)|dividend|cash\s*back|cashback|rebate|refund)\b/i,
+  /\b(?:direct\s*dep(?:osit)?|dir\s*dep|electronic\s*dep(?:osit)?|external\s*dep(?:osit)?|remote\s*dep(?:osit)?|payroll|paycheck|salary|ach\s*credit|eft\s*credit|edi\s*pymnts|irs\s*treas|ssa\s*treas|mobile\s*(?:check\s*)?deposit|check\s*deposit|atm\s*deposit|wire\s*(?:in|credit)|incoming\s*wire|online\s*transfer\s+from|zelle\s+(?:payment\s+)?from|zelle\s+credit|venmo\s+cash\s*out|funds\s*received|payment\s*received|tax\s+refund|reimbursement|interest\s+(?:paid|earned|payment|credit)|dividend|cash\s*back|cashback|rebate|refund)\b/i,
 ];
 
 const EXPENSE_DESCRIPTION_PATTERNS: readonly RegExp[] = [
@@ -526,6 +526,22 @@ export function parseCsvTransactions(
   }
 
   const hasSplitDebitCredit = columns.debit !== -1 && columns.credit !== -1;
+  const isManualSignOverride =
+    options?.signConvention !== undefined && options.signConvention !== 'auto';
+
+  // Detect whether banks format split Debit column entries as negative numbers (e.g., Debit = -45.20)
+  let debitNegCount = 0;
+  let debitPosCount = 0;
+  if (columns.debit !== -1) {
+    for (const row of dataRows) {
+      const val = parseCurrencyString((row[columns.debit] ?? '').trim());
+      if (val !== null && val !== 0) {
+        if (val < 0) debitNegCount += 1;
+        else debitPosCount += 1;
+      }
+    }
+  }
+  const debitColumnUsesNegatives = debitNegCount > debitPosCount;
 
   for (let i = 0; i < dataRows.length; i += 1) {
     const rawRow = dataRows[i]!;
@@ -557,14 +573,19 @@ export function parseCsvTransactions(
 
       if (creditVal !== null && Math.abs(creditVal) > 0) {
         fromSplitColumns = true;
-        // Negative value inside Credit column represents a reversal/debit; positive is income/deposit
         signedAmount = creditVal;
         inferredType = inferredType ?? (creditVal < 0 ? 'expense' : 'income');
       } else if (debitVal !== null && Math.abs(debitVal) > 0) {
         fromSplitColumns = true;
-        // Positive value inside Debit column is an expense; negative value inside Debit column is a credit/refund
-        signedAmount = debitVal > 0 ? -debitVal : Math.abs(debitVal);
-        inferredType = inferredType ?? (debitVal < 0 ? 'income' : 'expense');
+        if (debitColumnUsesNegatives) {
+          // Bank exports debits as negative values (e.g. -45.20 = expense, +45.20 = reversal/credit)
+          signedAmount = debitVal;
+          inferredType = inferredType ?? (debitVal < 0 ? 'expense' : 'income');
+        } else {
+          // Bank exports debits as positive values (e.g. 45.20 = expense, -45.20 = refund/credit)
+          signedAmount = debitVal > 0 ? -debitVal : Math.abs(debitVal);
+          inferredType = inferredType ?? (debitVal < 0 ? 'income' : 'expense');
+        }
       } else if (debitVal === 0 || creditVal === 0) {
         signedAmount = 0;
       }
@@ -595,9 +616,23 @@ export function parseCsvTransactions(
       continue;
     }
 
-    // Step 1: Resolve finalType FIRST using explicit Type -> Split Columns -> File Sign Convention -> Hints
+    // Step 1: Resolve finalType
+    // When user explicitly overrides signConvention on a single-Amount CSV, honor their explicit sign rule directly
     let finalType: TransactionType;
-    if (inferredType) {
+    if (
+      isManualSignOverride &&
+      !fromSplitColumns &&
+      (appliedSignConvention === 'bank_signed' || appliedSignConvention === 'credit_card_inverted')
+    ) {
+      finalType =
+        appliedSignConvention === 'bank_signed'
+          ? signedAmount < 0
+            ? 'expense'
+            : 'income'
+          : signedAmount < 0
+            ? 'income'
+            : 'expense';
+    } else if (inferredType) {
       finalType = inferredType;
     } else if (!fromSplitColumns && appliedSignConvention === 'bank_signed') {
       // Standard Bank CSV: negative = expense, positive = deposit/income!
