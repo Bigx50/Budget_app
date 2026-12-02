@@ -1,17 +1,21 @@
 import {
   createEmptyState,
   createSampleState,
+  DEFAULT_CATEGORIES,
   DEFAULT_DASHBOARD_LAYOUT,
   DEFAULT_KEYWORD_RULES,
+  getCategoryEmoticon,
 } from '../constants';
 import type {
   AppState,
   AppTab,
+  CategoryDefinition,
   DashboardSectionId,
   NetWorthAccount,
   PatternMode,
   SyncStatusInfo,
   Transaction,
+  TransactionType,
 } from '../types';
 import { getAvailableMonths } from '../utils/calculations';
 import { computeTransactionFingerprint } from '../utils/csv';
@@ -64,11 +68,11 @@ export class AppStore {
 
   constructor(initialState?: AppState) {
     this.state = initialState ?? loadStateFromLocalStorage();
-    const months = getAvailableMonths(this.state.transactions);
+    const currentMonth = getTodayIso().slice(0, 7);
     this.ui = {
       activeTab: 'overview',
-      selectedPeriod: 'all',
-      budgetMonth: months[0] ?? getTodayIso().slice(0, 7),
+      selectedPeriod: currentMonth,
+      budgetMonth: currentMonth,
       patternMode: 'weekday',
       isCustomizingLayout: false,
       syncStatus: {
@@ -153,14 +157,24 @@ export class AppStore {
   }
 
   private reconcilePeriodSelection(): void {
+    const currentMonth = getTodayIso().slice(0, 7);
     const months = getAvailableMonths(this.state.transactions);
-    if (this.ui.selectedPeriod !== 'all' && !months.includes(this.ui.selectedPeriod)) {
-      this.ui.selectedPeriod = months[0] ?? 'all';
+    if (
+      this.ui.selectedPeriod !== 'all' &&
+      this.ui.selectedPeriod !== currentMonth &&
+      !months.includes(this.ui.selectedPeriod)
+    ) {
+      this.ui.selectedPeriod = currentMonth;
     }
     if (this.ui.selectedPeriod !== 'all') {
       this.ui.budgetMonth = this.ui.selectedPeriod;
-    } else if (!this.userSelectedBudgetMonth && months.length > 0 && !months.includes(this.ui.budgetMonth)) {
-      this.ui.budgetMonth = months[0]!;
+    } else if (
+      !this.userSelectedBudgetMonth &&
+      this.ui.budgetMonth !== currentMonth &&
+      months.length > 0 &&
+      !months.includes(this.ui.budgetMonth)
+    ) {
+      this.ui.budgetMonth = currentMonth;
     }
   }
 
@@ -423,8 +437,172 @@ export class AppStore {
       delete next[key];
     } else {
       next[key] = rounded;
+      // Ensure custom budgeted category appears in the customizable categories catalog
+      if (!this.state.categories.some((c) => c.name.toLowerCase() === key.toLowerCase())) {
+        this.state.categories = [
+          ...this.state.categories,
+          { name: key, type: 'expense', emoticon: getCategoryEmoticon(key, this.state.categories) },
+        ];
+      }
     }
     this.state.budgets = next;
+    this.persist();
+    void this.cloudBridge?.pushConfig(this.state);
+    this.notify();
+  }
+
+  // ---- Customizable Categories & Emoticons ----
+
+  public addCategory(name: string, type: TransactionType, emoticon: string): { ok: boolean; error?: string } {
+    const trimmed = name.trim();
+    if (!trimmed) return { ok: false, error: 'Category name is required.' };
+    if (this.state.categories.some((c) => c.name.toLowerCase() === trimmed.toLowerCase())) {
+      return { ok: false, error: `Category "${trimmed}" already exists.` };
+    }
+
+    const entry: CategoryDefinition = {
+      name: trimmed,
+      type,
+      emoticon: emoticon.trim() || (type === 'income' ? '💰' : '🏷️'),
+    };
+    this.state.categories = [...this.state.categories, entry];
+    this.persist();
+    void this.cloudBridge?.pushConfig(this.state);
+    this.notify();
+    return { ok: true };
+  }
+
+  public updateCategoryEmoticon(name: string, emoticon: string): void {
+    const target = name.trim().toLowerCase();
+    const cleanEmo = emoticon.trim();
+    if (!target || !cleanEmo) return;
+
+    let changed = false;
+    this.state.categories = this.state.categories.map((c) => {
+      if (c.name.toLowerCase() === target && c.emoticon !== cleanEmo) {
+        changed = true;
+        return { ...c, emoticon: cleanEmo };
+      }
+      return c;
+    });
+
+    if (!changed) return;
+    this.persist();
+    void this.cloudBridge?.pushConfig(this.state);
+    this.notify();
+  }
+
+  public renameCategory(oldName: string, newName: string): { ok: boolean; error?: string } {
+    const from = oldName.trim();
+    const to = newName.trim();
+    if (!from || !to) return { ok: false, error: 'Category name cannot be empty.' };
+    if (from.toLowerCase() === 'other' || from.toLowerCase() === 'other income') {
+      return { ok: false, error: `"${from}" is a system fallback category and cannot be renamed.` };
+    }
+    if (from === to) return { ok: true };
+    if (
+      from.toLowerCase() !== to.toLowerCase() &&
+      this.state.categories.some((c) => c.name.toLowerCase() === to.toLowerCase())
+    ) {
+      return { ok: false, error: `Category "${to}" already exists.` };
+    }
+
+    let found = false;
+    this.state.categories = this.state.categories.map((c) => {
+      if (c.name.toLowerCase() === from.toLowerCase()) {
+        found = true;
+        return { ...c, name: to };
+      }
+      return c;
+    });
+    if (!found) return { ok: false, error: `Category "${from}" was not found.` };
+
+    const now = new Date().toISOString();
+    let txUpdated = false;
+    this.state.transactions = this.state.transactions.map((tx) => {
+      if (tx.category.toLowerCase() === from.toLowerCase()) {
+        txUpdated = true;
+        return { ...tx, category: to, updatedAt: now };
+      }
+      return tx;
+    });
+
+    // Migrate monthly budget cap under the renamed category
+    const nextBudgets = { ...this.state.budgets };
+    for (const [k, v] of Object.entries(this.state.budgets)) {
+      if (k.toLowerCase() === from.toLowerCase()) {
+        delete nextBudgets[k];
+        nextBudgets[to] = v;
+      }
+    }
+    this.state.budgets = nextBudgets;
+
+    // Migrate keyword rules pointing to the old category name
+    const nextRules: Record<string, string> = {};
+    for (const [kw, cat] of Object.entries(this.state.keywordRules)) {
+      nextRules[kw] = cat.toLowerCase() === from.toLowerCase() ? to : cat;
+    }
+    this.state.keywordRules = nextRules;
+
+    this.persist();
+    if (txUpdated) {
+      void this.cloudBridge?.pushFullState(this.state);
+    } else {
+      void this.cloudBridge?.pushConfig(this.state);
+    }
+    this.notify();
+    return { ok: true };
+  }
+
+  public deleteCategory(name: string): { ok: boolean; error?: string } {
+    const target = name.trim();
+    const targetLower = target.toLowerCase();
+    if (targetLower === 'other' || targetLower === 'other income') {
+      return { ok: false, error: `"${target}" is a required fallback category.` };
+    }
+
+    const existing = this.state.categories.find((c) => c.name.toLowerCase() === targetLower);
+    if (!existing) return { ok: false, error: 'Category not found.' };
+
+    const fallbackCat = existing.type === 'income' ? 'Other Income' : 'Other';
+    this.state.categories = this.state.categories.filter(
+      (c) => c.name.toLowerCase() !== targetLower
+    );
+
+    const now = new Date().toISOString();
+    let txUpdated = false;
+    this.state.transactions = this.state.transactions.map((tx) => {
+      if (tx.category.toLowerCase() === targetLower) {
+        txUpdated = true;
+        return { ...tx, category: fallbackCat, updatedAt: now };
+      }
+      return tx;
+    });
+
+    const nextBudgets = { ...this.state.budgets };
+    for (const k of Object.keys(nextBudgets)) {
+      if (k.toLowerCase() === targetLower) delete nextBudgets[k];
+    }
+    this.state.budgets = nextBudgets;
+
+    const nextRules = { ...this.state.keywordRules };
+    for (const [kw, cat] of Object.entries(nextRules)) {
+      if (cat.toLowerCase() === targetLower) delete nextRules[kw];
+    }
+    this.state.keywordRules = nextRules;
+
+    this.persist();
+    if (txUpdated) {
+      void this.cloudBridge?.pushFullState(this.state);
+    } else {
+      void this.cloudBridge?.pushConfig(this.state);
+    }
+    this.notify();
+    return { ok: true };
+  }
+
+  public resetDefaultCategories(): void {
+    this.state.categories = DEFAULT_CATEGORIES.map((c) => ({ ...c }));
     this.persist();
     void this.cloudBridge?.pushConfig(this.state);
     this.notify();
@@ -635,8 +813,9 @@ export class AppStore {
   public clearAllData(): void {
     this.state = createEmptyState();
     this.persist();
-    this.ui.selectedPeriod = 'all';
-    this.ui.budgetMonth = getTodayIso().slice(0, 7);
+    const currentMonth = getTodayIso().slice(0, 7);
+    this.ui.selectedPeriod = currentMonth;
+    this.ui.budgetMonth = currentMonth;
     this.userSelectedBudgetMonth = false;
     void this.cloudBridge?.pushFullState(this.state);
     this.notify();

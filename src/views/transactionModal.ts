@@ -1,10 +1,10 @@
 import {
   DEFAULT_PAYMENT_ACCOUNTS,
-  EXPENSE_CATEGORIES,
-  INCOME_CATEGORIES,
+  formatCategoryWithEmoticon,
+  getCategoriesByType,
 } from '../constants';
 import type { AppStore } from '../state/store';
-import type { Transaction, TransactionType } from '../types';
+import type { CategoryDefinition, Transaction, TransactionType } from '../types';
 import { formatInputAmount, parseCurrencyString } from '../utils/currency';
 import { getTodayIso } from '../utils/date';
 import { closeModal, escapeHtml, openModal, showToast } from '../utils/dom';
@@ -13,9 +13,10 @@ import { matchKeywordCategory } from '../utils/keywords';
 function buildCategoryOptions(
   type: TransactionType,
   currentCategory: string,
+  categories: readonly CategoryDefinition[],
   extraCategories: readonly string[]
 ): string {
-  const base = type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+  const base = getCategoriesByType(categories, type).map((c) => c.name);
   const set = new Set<string>([...base, ...extraCategories]);
   if (currentCategory.trim()) set.add(currentCategory.trim());
 
@@ -24,7 +25,7 @@ function buildCategoryOptions(
       (cat) =>
         `<option value="${escapeHtml(cat)}" ${
           cat === currentCategory ? 'selected' : ''
-        }>${escapeHtml(cat)}</option>`
+        }>${escapeHtml(formatCategoryWithEmoticon(cat, categories))}</option>`
     )
     .join('');
 }
@@ -37,8 +38,11 @@ export function openTransactionModal(store: AppStore, existing?: Transaction): v
   const state = store.getState();
   const isEdit = Boolean(existing);
   const initialType: TransactionType = existing?.type ?? 'expense';
+  const defaultForType =
+    getCategoriesByType(state.categories, initialType)[0]?.name ??
+    (initialType === 'income' ? 'Salary' : 'Groceries');
   const initialCategory =
-    existing?.category ?? (initialType === 'income' ? 'Salary' : 'Groceries');
+    existing?.category ?? (initialType === 'income' ? 'Salary' : defaultForType);
   const initialDate = existing?.date ?? getTodayIso();
   const initialAmount = existing ? formatInputAmount(existing.amount) : '';
 
@@ -129,6 +133,7 @@ export function openTransactionModal(store: AppStore, existing?: Transaction): v
             ${buildCategoryOptions(
               initialType,
               initialCategory,
+              state.categories,
               initialType === 'income' ? extraIncomeCats : extraExpenseCats
             )}
           </select>
@@ -196,7 +201,10 @@ export function openTransactionModal(store: AppStore, existing?: Transaction): v
       descInput?.addEventListener('input', () => {
         const matched = matchKeywordCategory(descInput.value, store.getState().keywordRules);
         if (matched && hintEl) {
-          hintEl.textContent = `Keyword match: "${matched}"`;
+          hintEl.textContent = `Keyword match: "${formatCategoryWithEmoticon(
+            matched,
+            store.getState().categories
+          )}"`;
           if (!userTouchedCategory && catSelect) {
             const exists = Array.from(catSelect.options).some((o) => o.value === matched);
             if (exists) catSelect.value = matched;
@@ -212,10 +220,14 @@ export function openTransactionModal(store: AppStore, existing?: Transaction): v
           if (typeInput) typeInput.value = nextType;
           typeBtns.forEach((b) => b.classList.toggle('is-active', b === btn));
           if (catSelect) {
-            const defaultCat = nextType === 'income' ? 'Salary' : 'Groceries';
+            const cats = store.getState().categories;
+            const defaultCat =
+              getCategoriesByType(cats, nextType)[0]?.name ??
+              (nextType === 'income' ? 'Salary' : 'Groceries');
             catSelect.innerHTML = buildCategoryOptions(
               nextType,
               defaultCat,
+              cats,
               nextType === 'income' ? extraIncomeCats : extraExpenseCats
             );
           }

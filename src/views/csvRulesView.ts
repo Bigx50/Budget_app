@@ -1,4 +1,4 @@
-import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '../constants';
+import { formatCategoryWithEmoticon } from '../constants';
 import type { AppStore } from '../state/store';
 import type { TransactionType } from '../types';
 import { computeFilteredTotals, filterTransactionsByPeriod } from '../utils/calculations';
@@ -13,6 +13,7 @@ import {
 import { formatCurrency } from '../utils/currency';
 import { formatMonthLabel, getTodayIso } from '../utils/date';
 import { downloadTextFile, escapeHtml, openConfirmModal, showToast } from '../utils/dom';
+import { openCategoryManagerModal } from './categoryManagerModal';
 
 interface PendingCsvState {
   filename: string;
@@ -217,7 +218,12 @@ function renderCsvPreview(host: HTMLElement, store: AppStore): void {
                              <span class="badge ${
                                r.autoCategorized ? 'badge--indigo' : 'badge--neutral'
                              }">
-                               ${escapeHtml(r.transaction.category)}
+                               ${escapeHtml(
+                                 formatCategoryWithEmoticon(
+                                   r.transaction.category,
+                                   store.getState().categories
+                                 )
+                               )}
                                ${r.autoCategorized ? ' ★ auto' : ''}
                              </span>
                            </td>
@@ -350,13 +356,14 @@ function renderRulesGrid(host: HTMLElement, store: AppStore): void {
     return;
   }
 
+  const categories = store.getState().categories;
   grid.innerHTML = entries
     .map(
       ([kw, cat]) => `
       <span class="rule-chip">
         <span class="rule-chip__kw">${escapeHtml(kw)}</span>
         <span class="rule-chip__arrow">→</span>
-        <span class="rule-chip__cat">${escapeHtml(cat)}</span>
+        <span class="rule-chip__cat">${escapeHtml(formatCategoryWithEmoticon(cat, categories))}</span>
         <button
           type="button"
           class="rule-chip__del"
@@ -385,7 +392,7 @@ export function renderCsvRulesView(container: HTMLElement, store: AppStore): voi
   const ui = store.getUi();
   const activePeriodTx = filterTransactionsByPeriod(state.transactions, ui.selectedPeriod);
   const allCategories = Array.from(
-    new Set([...EXPENSE_CATEGORIES, ...INCOME_CATEGORIES, ...Object.values(state.keywordRules)])
+    new Set([...state.categories.map((c) => c.name), ...Object.values(state.keywordRules)])
   ).sort((a, b) => a.localeCompare(b));
 
   container.innerHTML = `
@@ -445,9 +452,14 @@ export function renderCsvRulesView(container: HTMLElement, store: AppStore): voi
             <h2 class="card-title">Adaptive Keyword Rule Manager</h2>
             <p class="card-subtitle" id="rules-count-label"></p>
           </div>
-          <button type="button" class="btn btn--ghost btn--sm" id="btn-reset-rules">
-            Restore Default Rules
-          </button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn--secondary btn--sm" id="btn-csv-categories">
+              Customize Categories &amp; Icons
+            </button>
+            <button type="button" class="btn btn--ghost btn--sm" id="btn-reset-rules">
+              Restore Default Rules
+            </button>
+          </div>
         </div>
 
         <form id="add-rule-form" class="rules-toolbar">
@@ -465,7 +477,12 @@ export function renderCsvRulesView(container: HTMLElement, store: AppStore): voi
             <label class="field-label" for="rule-category-select">Auto-Assign Category</label>
             <select id="rule-category-select" class="select">
               ${allCategories
-                .map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`)
+                .map(
+                  (c) =>
+                    `<option value="${escapeHtml(c)}">${escapeHtml(
+                      formatCategoryWithEmoticon(c, state.categories)
+                    )}</option>`
+                )
                 .join('')}
             </select>
           </div>
@@ -575,6 +592,10 @@ export function renderCsvRulesView(container: HTMLElement, store: AppStore): voi
       ruleSearchQuery = (e.target as HTMLInputElement).value;
       renderRulesGrid(container, store);
     });
+
+  container.querySelector('#btn-csv-categories')?.addEventListener('click', () => {
+    openCategoryManagerModal(store);
+  });
 
   container.querySelector('#btn-reset-rules')?.addEventListener('click', () => {
     openConfirmModal({

@@ -1,13 +1,16 @@
 import {
   ASSET_SUBTYPES,
   createEmptyState,
+  DEFAULT_CATEGORIES,
   DEFAULT_DASHBOARD_LAYOUT,
   DEFAULT_KEYWORD_RULES,
+  getCategoryEmoticon,
   LIABILITY_SUBTYPES,
 } from '../constants';
 import type {
   AccountSubtype,
   AppState,
+  CategoryDefinition,
   DashboardSectionConfig,
   DashboardSectionId,
   NetWorthAccount,
@@ -139,6 +142,7 @@ export function sanitizeAppState(raw: unknown): AppState {
   }
 
   const dashboardLayout = normalizeDashboardLayout(obj.dashboardLayout);
+  const categories = normalizeCategories(obj.categories);
 
   const deletedIds: Record<string, string> = {};
   if (obj.deletedIds && typeof obj.deletedIds === 'object' && !Array.isArray(obj.deletedIds)) {
@@ -155,8 +159,45 @@ export function sanitizeAppState(raw: unknown): AppState {
     netWorthAccounts,
     keywordRules,
     dashboardLayout,
+    categories,
     deletedIds,
   };
+}
+
+export function normalizeCategories(raw: unknown): CategoryDefinition[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return DEFAULT_CATEGORIES.map((c) => ({ ...c }));
+  }
+
+  const result: CategoryDefinition[] = [];
+  const seen = new Set<string>();
+
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const name = typeof obj.name === 'string' ? obj.name.trim() : '';
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const type = obj.type === 'income' ? 'income' : 'expense';
+    const emoticon =
+      typeof obj.emoticon === 'string' && obj.emoticon.trim()
+        ? obj.emoticon.trim()
+        : getCategoryEmoticon(name);
+    result.push({ name, type, emoticon });
+  }
+
+  // Always guarantee fallback categories exist
+  if (!seen.has('other')) {
+    result.push({ name: 'Other', type: 'expense', emoticon: '📦' });
+  }
+  if (!seen.has('other income')) {
+    result.push({ name: 'Other Income', type: 'income', emoticon: '💰' });
+  }
+
+  return result;
 }
 
 export function normalizeDashboardLayout(raw: unknown): DashboardSectionConfig[] {

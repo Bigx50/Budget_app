@@ -60,6 +60,7 @@ export function encodeSyncCode(state: AppState): string {
     netWorthAccounts: state.netWorthAccounts,
     keywordRules: state.keywordRules,
     dashboardLayout: state.dashboardLayout,
+    categories: state.categories,
     deletedIds: pruneTombstones(state.deletedIds),
   };
   return `${SYNC_CODE_PREFIX}${utf8ToBase64(JSON.stringify(payload))}`;
@@ -104,6 +105,7 @@ export function exportJsonSnapshot(state: AppState): string {
     netWorthAccounts: state.netWorthAccounts,
     keywordRules: state.keywordRules,
     dashboardLayout: state.dashboardLayout,
+    categories: state.categories,
     deletedIds: pruneTombstones(state.deletedIds),
   };
   return JSON.stringify(payload, null, 2);
@@ -263,6 +265,16 @@ export function mergeAppStates(local: AppState, incoming: AppState): MergeSummar
     ? incoming.dashboardLayout.map((s) => ({ ...s }))
     : local.dashboardLayout.map((s) => ({ ...s }));
 
+  // Merge categories preserving custom categories from both devices; newer device wins emoticon collisions
+  const primaryCats = incomingIsNewer ? incoming.categories : local.categories;
+  const secondaryCats = incomingIsNewer ? local.categories : incoming.categories;
+  const catMap = new Map(primaryCats.map((c) => [c.name.toLowerCase(), { ...c }]));
+  for (const c of secondaryCats) {
+    const key = c.name.toLowerCase();
+    if (!catMap.has(key)) catMap.set(key, { ...c });
+  }
+  const categories = Array.from(catMap.values());
+
   const merged: AppState = {
     version: 2,
     lastUpdated: new Date().toISOString(),
@@ -271,6 +283,7 @@ export function mergeAppStates(local: AppState, incoming: AppState): MergeSummar
     netWorthAccounts: Array.from(accountById.values()),
     keywordRules,
     dashboardLayout,
+    categories,
     deletedIds: combinedDeleted,
   };
 

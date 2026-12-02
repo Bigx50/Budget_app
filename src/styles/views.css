@@ -902,6 +902,96 @@
 }
 
 /* ==========================================================================
+   Category & Emoticon Customizer Modal
+   ========================================================================== */
+.cat-add-form {
+  display: grid;
+  grid-template-columns: minmax(150px, 1.1fr) minmax(160px, 1.4fr) minmax(110px, 0.8fr) auto;
+  gap: 10px;
+  align-items: end;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: var(--washi-bg);
+  border: 1px solid var(--border-hairline);
+  margin-bottom: 18px;
+}
+
+.cat-manager-section {
+  margin-bottom: 16px;
+}
+
+.cat-manager-heading {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--sumi-mid);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 8px;
+}
+
+.cat-manager-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.cat-manager-row {
+  display: grid;
+  grid-template-columns: minmax(155px, 0.95fr) minmax(140px, 1.4fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--washi-bg);
+  border: 1px solid var(--border-hairline);
+}
+
+.cat-emo-select {
+  min-height: 34px;
+  padding: 5px 28px 5px 9px;
+  font-size: 0.84rem;
+}
+
+.cat-name-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cat-name-input {
+  min-height: 34px;
+  padding: 5px 10px;
+  font-size: 0.86rem;
+}
+
+.cat-usage-pill {
+  font-size: 0.72rem;
+  color: var(--sumi-light);
+  white-space: nowrap;
+}
+
+.cat-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+@media (max-width: 680px) {
+  .cat-add-form,
+  .cat-manager-row {
+    grid-template-columns: 1fr;
+  }
+
+  .cat-row-actions {
+    justify-content: flex-end;
+  }
+}
+
+/* ==========================================================================
    Responsive Adjustments
    ========================================================================== */
 @media (max-width: 1120px) {

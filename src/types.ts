@@ -54,6 +54,12 @@ export interface DashboardSectionConfig {
   visible: boolean;
 }
 
+export interface CategoryDefinition {
+  name: string;
+  type: TransactionType;
+  emoticon: string;
+}
+
 export interface AppState {
   version: 2;
   lastUpdated: string;
@@ -62,6 +68,7 @@ export interface AppState {
   netWorthAccounts: NetWorthAccount[];
   keywordRules: Record<string, string>;
   dashboardLayout: DashboardSectionConfig[];
+  categories: CategoryDefinition[];
   deletedIds?: Record<string, string>;
 }
 

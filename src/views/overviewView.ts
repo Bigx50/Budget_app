@@ -4,7 +4,7 @@ import {
   renderDailyTrendChart,
   renderWeekdayPatternChart,
 } from '../charts/chartFactory';
-import { SUMIE_CHART_COLORS } from '../constants';
+import { formatCategoryWithEmoticon, SUMIE_CHART_COLORS } from '../constants';
 import type { AppStore } from '../state/store';
 import type { DashboardSectionConfig, DashboardSectionId, PatternMode } from '../types';
 import {
@@ -85,7 +85,11 @@ function renderInsightsSection(store: AppStore): string {
         <div class="insight-card__eyebrow">Top Expense Category</div>
         <div class="insight-card__headline">
           <span>${
-            insights.topCategory ? escapeHtml(insights.topCategory.category) : 'No expenses yet'
+            insights.topCategory
+              ? escapeHtml(
+                  formatCategoryWithEmoticon(insights.topCategory.category, state.categories)
+                )
+              : 'No expenses yet'
           }</span>
           ${
             insights.topCategory
@@ -152,7 +156,9 @@ function renderChartsSection(store: AppStore): string {
               <span class="legend-swatch" style="background:${
                 SUMIE_CHART_COLORS[idx % SUMIE_CHART_COLORS.length]
               }"></span>
-              <span class="legend-name">${escapeHtml(item.category)}</span>
+              <span class="legend-name">${escapeHtml(
+                formatCategoryWithEmoticon(item.category, state.categories)
+              )}</span>
             </div>
             <div class="legend-right">
               <strong class="money">${formatCurrency(item.amount)}</strong>
@@ -231,7 +237,9 @@ function renderPatternsSection(store: AppStore): string {
                   <div class="activity-main">
                     <div class="activity-desc">${escapeHtml(tx.description)}</div>
                     <div class="activity-meta">
-                      ${escapeHtml(formatShortDate(tx.date))} • ${escapeHtml(tx.category)} • ${escapeHtml(tx.account)}
+                      ${escapeHtml(formatShortDate(tx.date))} • ${escapeHtml(
+                        formatCategoryWithEmoticon(tx.category, state.categories)
+                      )} • ${escapeHtml(tx.account)}
                     </div>
                   </div>
                   <div class="activity-amount money ${isInc ? 'tone-pine' : 'tone-vermilion'}">
@@ -649,7 +657,7 @@ export function renderOverviewView(container: HTMLElement, store: AppStore): voi
   if (categoryCanvas) {
     const breakdown = computeCategoryBreakdown(periodTx);
     if (breakdown.length > 0) {
-      renderCategoryDoughnut(categoryCanvas, breakdown);
+      renderCategoryDoughnut(categoryCanvas, breakdown, state.categories);
     }
   }
 

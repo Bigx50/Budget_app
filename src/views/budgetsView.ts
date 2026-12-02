@@ -1,4 +1,4 @@
-import { EXPENSE_CATEGORIES } from '../constants';
+import { formatCategoryWithEmoticon, getCategoriesByType } from '../constants';
 import type { AppStore } from '../state/store';
 import {
   computeBudgetStats,
@@ -8,18 +8,20 @@ import {
 import { formatCurrency, formatInputAmount, parseCurrencyString } from '../utils/currency';
 import { formatMonthLabel, getTodayIso } from '../utils/date';
 import { escapeHtml, showToast } from '../utils/dom';
+import { openCategoryManagerModal } from './categoryManagerModal';
 
 export function renderBudgetsView(container: HTMLElement, store: AppStore): void {
   const state = store.getState();
   const ui = store.getUi();
   const months = getAvailableMonths(state.transactions);
   const currentMonthFallback = getTodayIso().slice(0, 7);
-  const allMonthChoices = Array.from(new Set([ui.budgetMonth, currentMonthFallback, ...months])).sort(
+  const allMonthChoices = Array.from(new Set([currentMonthFallback, ui.budgetMonth, ...months])).sort(
     (a, b) => b.localeCompare(a)
   );
 
   const monthTx = filterTransactionsByPeriod(state.transactions, ui.budgetMonth);
-  const stats = computeBudgetStats(monthTx, state.budgets, EXPENSE_CATEGORIES);
+  const expenseCategoryNames = getCategoriesByType(state.categories, 'expense').map((c) => c.name);
+  const stats = computeBudgetStats(monthTx, state.budgets, expenseCategoryNames);
 
   let overallKaomoji = '(・_・;)';
   let overallBadgeClass = 'badge--neutral';
@@ -64,29 +66,34 @@ export function renderBudgetsView(container: HTMLElement, store: AppStore): void
           </span>
         </div>
 
-        <form id="custom-budget-form" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-          <input
-            type="text"
-            id="custom-budget-cat"
-            class="input"
-            placeholder="Custom category..."
-            style="width:165px;min-height:34px;"
-          />
-          <div class="money-input-wrap" style="width:116px;">
-            <span class="currency-prefix">$</span>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <button type="button" class="btn btn--secondary btn--sm" id="btn-budgets-categories">
+            Customize Categories &amp; Icons
+          </button>
+          <form id="custom-budget-form" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
             <input
-              type="number"
-              id="custom-budget-cap"
+              type="text"
+              id="custom-budget-cat"
               class="input"
-              data-money="true"
-              step="0.01"
-              min="0.01"
-              placeholder="0.00"
-              style="min-height:34px;"
+              placeholder="Custom category..."
+              style="width:155px;min-height:34px;"
             />
-          </div>
-          <button type="submit" class="btn btn--secondary btn--sm">+ Add Cap</button>
-        </form>
+            <div class="money-input-wrap" style="width:112px;">
+              <span class="currency-prefix">$</span>
+              <input
+                type="number"
+                id="custom-budget-cap"
+                class="input"
+                data-money="true"
+                step="0.01"
+                min="0.01"
+                placeholder="0.00"
+                style="min-height:34px;"
+              />
+            </div>
+            <button type="submit" class="btn btn--secondary btn--sm">+ Add Cap</button>
+          </form>
+        </div>
       </div>
 
       <!-- Aggregate Summary Banner -->
@@ -153,7 +160,9 @@ export function renderBudgetsView(container: HTMLElement, store: AppStore): void
             return `
               <article class="budget-card">
                 <div class="budget-card__head">
-                  <h3 class="budget-card__name">${escapeHtml(row.category)}</h3>
+                  <h3 class="budget-card__name">${escapeHtml(
+                    formatCategoryWithEmoticon(row.category, state.categories)
+                  )}</h3>
                   ${statusBadge}
                 </div>
 
@@ -200,6 +209,10 @@ export function renderBudgetsView(container: HTMLElement, store: AppStore): void
       </div>
     </div>
   `;
+
+  container.querySelector('#btn-budgets-categories')?.addEventListener('click', () => {
+    openCategoryManagerModal(store);
+  });
 
   container
     .querySelector<HTMLSelectElement>('#budget-month-select')

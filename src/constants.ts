@@ -1,36 +1,148 @@
 import type {
   AppState,
   AssetSubtype,
+  CategoryDefinition,
   DashboardSectionConfig,
   LiabilitySubtype,
+  TransactionType,
 } from './types';
 
-export const EXPENSE_CATEGORIES: readonly string[] = [
-  'Housing',
-  'Groceries',
-  'Dining',
-  'Transportation',
-  'Utilities',
-  'Healthcare',
-  'Entertainment',
-  'Shopping',
-  'Travel',
-  'Subscriptions',
-  'Personal Care',
-  'Education',
-  'Other',
+export const DEFAULT_CATEGORIES: readonly CategoryDefinition[] = [
+  // Expense categories
+  { name: 'Housing', type: 'expense', emoticon: '🏠' },
+  { name: 'Groceries', type: 'expense', emoticon: '🛒' },
+  { name: 'Dining', type: 'expense', emoticon: '🍜' },
+  { name: 'Transportation', type: 'expense', emoticon: '🚗' },
+  { name: 'Utilities', type: 'expense', emoticon: '⚡' },
+  { name: 'Healthcare', type: 'expense', emoticon: '🏥' },
+  { name: 'Entertainment', type: 'expense', emoticon: '🎬' },
+  { name: 'Shopping', type: 'expense', emoticon: '🛍️' },
+  { name: 'Travel', type: 'expense', emoticon: '✈️' },
+  { name: 'Subscriptions', type: 'expense', emoticon: '📺' },
+  { name: 'Personal Care', type: 'expense', emoticon: '✨' },
+  { name: 'Education', type: 'expense', emoticon: '📚' },
+  { name: 'Other', type: 'expense', emoticon: '📦' },
+  // Income categories
+  { name: 'Salary', type: 'income', emoticon: '💼' },
+  { name: 'Freelance', type: 'income', emoticon: '💻' },
+  { name: 'Bonus', type: 'income', emoticon: '🎉' },
+  { name: 'Dividends', type: 'income', emoticon: '📈' },
+  { name: 'Interest', type: 'income', emoticon: '🏦' },
+  { name: 'Refund', type: 'income', emoticon: '↩️' },
+  { name: 'Gift', type: 'income', emoticon: '🎁' },
+  { name: 'Other Income', type: 'income', emoticon: '💰' },
 ];
 
-export const INCOME_CATEGORIES: readonly string[] = [
-  'Salary',
-  'Freelance',
-  'Bonus',
-  'Dividends',
-  'Interest',
-  'Refund',
-  'Gift',
-  'Other Income',
+export const EMOTICON_DROPDOWN_GROUPS: readonly {
+  label: string;
+  options: readonly { value: string; name: string }[];
+}[] = [
+  {
+    label: 'Home, Food & Essentials',
+    options: [
+      { value: '🏠', name: '🏠 Housing / Home' },
+      { value: '🛒', name: '🛒 Groceries' },
+      { value: '🍜', name: '🍜 Dining / Ramen' },
+      { value: '☕', name: '☕ Coffee / Cafe' },
+      { value: '🍣', name: '🍣 Sushi / Treat' },
+      { value: '🍵', name: '🍵 Tea / Matcha' },
+      { value: '⚡', name: '⚡ Utilities / Power' },
+      { value: '💧', name: '💧 Water' },
+      { value: '🌐', name: '🌐 Internet / Phone' },
+      { value: '🏥', name: '🏥 Healthcare' },
+      { value: '💊', name: '💊 Pharmacy' },
+      { value: '📦', name: '📦 Other / General' },
+    ],
+  },
+  {
+    label: 'Transport, Travel & Lifestyle',
+    options: [
+      { value: '🚗', name: '🚗 Car / Gas' },
+      { value: '🚆', name: '🚆 Transit / Train' },
+      { value: '✈️', name: '✈️ Travel / Flights' },
+      { value: '🏖️', name: '🏖️ Vacation' },
+      { value: '🛍️', name: '🛍️ Shopping' },
+      { value: '👕', name: '👕 Clothing' },
+      { value: '🎬', name: '🎬 Entertainment' },
+      { value: '🎮', name: '🎮 Gaming' },
+      { value: '🎵', name: '🎵 Music / Concerts' },
+      { value: '📺', name: '📺 Subscriptions' },
+      { value: '✨', name: '✨ Personal Care' },
+      { value: '🏋️', name: '🏋️ Fitness / Gym' },
+      { value: '📚', name: '📚 Education / Books' },
+      { value: '🐾', name: '🐾 Pets' },
+      { value: '🌿', name: '🌿 Garden / Wellness' },
+      { value: '🔧', name: '🔧 Repairs / Tools' },
+      { value: '👶', name: '👶 Family / Kids' },
+      { value: '🛡️', name: '🛡️ Insurance' },
+      { value: '🧾', name: '🧾 Bills / Taxes' },
+      { value: '🌸', name: '🌸 Seasonal / Floral' },
+    ],
+  },
+  {
+    label: 'Income, Savings & Investments',
+    options: [
+      { value: '💼', name: '💼 Salary / Work' },
+      { value: '💻', name: '💻 Freelance / Tech' },
+      { value: '🎉', name: '🎉 Bonus / Celebration' },
+      { value: '📈', name: '📈 Dividends / Investing' },
+      { value: '🏦', name: '🏦 Bank / Interest' },
+      { value: '↩️', name: '↩️ Refund / Return' },
+      { value: '🎁', name: '🎁 Gift' },
+      { value: '💰', name: '💰 Money / Income' },
+      { value: '🪙', name: '🪙 Savings / Coin' },
+      { value: '💳', name: '💳 Credit / Card' },
+      { value: '🎯', name: '🎯 Goal / Target' },
+    ],
+  },
+  {
+    label: 'Japanese Kaomoji',
+    options: [
+      { value: '(◕‿◕✿)', name: '(◕‿◕✿) Happy' },
+      { value: '(*^▽^*)', name: '(*^▽^*) Joyful' },
+      { value: '(っ˘ڡ˘ς)', name: '(っ˘ڡ˘ς) Yummy / Food' },
+      { value: '(ﾉ◕ヮ◕)ﾉ', name: '(ﾉ◕ヮ◕)ﾉ Celebrate' },
+      { value: '(｡•̀ᴗ-)✧', name: '(｡•̀ᴗ-)✧ Sparkling' },
+      { value: '(・_・;)', name: '(・_・;) Careful' },
+      { value: '(づ｡◕‿‿◕｡)づ', name: '(づ｡◕‿‿◕｡)づ Cozy' },
+    ],
+  },
 ];
+
+export const EXPENSE_CATEGORIES: readonly string[] = DEFAULT_CATEGORIES.filter(
+  (c) => c.type === 'expense'
+).map((c) => c.name);
+
+export const INCOME_CATEGORIES: readonly string[] = DEFAULT_CATEGORIES.filter(
+  (c) => c.type === 'income'
+).map((c) => c.name);
+
+export function getCategoryEmoticon(
+  categoryName: string,
+  categories: readonly CategoryDefinition[] = DEFAULT_CATEGORIES
+): string {
+  const norm = categoryName.trim().toLowerCase();
+  const match = categories.find((c) => c.name.trim().toLowerCase() === norm);
+  if (match?.emoticon) return match.emoticon;
+  const defMatch = DEFAULT_CATEGORIES.find((c) => c.name.toLowerCase() === norm);
+  if (defMatch) return defMatch.emoticon;
+  return '🏷️';
+}
+
+export function formatCategoryWithEmoticon(
+  categoryName: string,
+  categories: readonly CategoryDefinition[] = DEFAULT_CATEGORIES
+): string {
+  const emo = getCategoryEmoticon(categoryName, categories);
+  return `${emo} ${categoryName}`;
+}
+
+export function getCategoriesByType(
+  categories: readonly CategoryDefinition[],
+  type: TransactionType
+): CategoryDefinition[] {
+  return categories.filter((c) => c.type === type);
+}
 
 export const ASSET_SUBTYPES: readonly AssetSubtype[] = [
   '401(k)',
@@ -161,6 +273,7 @@ export function createEmptyState(): AppState {
     netWorthAccounts: [],
     keywordRules: { ...DEFAULT_KEYWORD_RULES },
     dashboardLayout: DEFAULT_DASHBOARD_LAYOUT.map((s) => ({ ...s })),
+    categories: DEFAULT_CATEGORIES.map((c) => ({ ...c })),
     deletedIds: {},
   };
 }
@@ -582,6 +695,7 @@ export function createSampleState(): AppState {
     ],
     keywordRules: { ...DEFAULT_KEYWORD_RULES },
     dashboardLayout: DEFAULT_DASHBOARD_LAYOUT.map((s) => ({ ...s })),
+    categories: DEFAULT_CATEGORIES.map((c) => ({ ...c })),
     deletedIds: {},
   };
 }

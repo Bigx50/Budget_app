@@ -1,5 +1,6 @@
 import { Chart, registerables, type ChartConfiguration, type ChartType } from 'chart.js';
-import { SUMIE_CHART_COLORS } from '../constants';
+import { formatCategoryWithEmoticon, SUMIE_CHART_COLORS } from '../constants';
+import type { CategoryDefinition } from '../types';
 import type {
   CategoryBreakdownItem,
   DailyPatternPoint,
@@ -158,12 +159,13 @@ export function renderCashFlowChart(
  */
 export function renderCategoryDoughnut(
   canvas: HTMLCanvasElement,
-  items: readonly CategoryBreakdownItem[]
+  items: readonly CategoryBreakdownItem[],
+  categories?: readonly CategoryDefinition[]
 ): Chart {
   return mountChart('categories', canvas, {
     type: 'doughnut',
     data: {
-      labels: items.map((i) => i.category),
+      labels: items.map((i) => formatCategoryWithEmoticon(i.category, categories)),
       datasets: [
         {
           data: items.map((i) => i.amount),

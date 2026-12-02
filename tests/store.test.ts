@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { formatCategoryWithEmoticon } from '../src/constants';
 import { AppStore } from '../src/state/store';
 import { LOCAL_STORAGE_KEY } from '../src/state/storage';
 import { parseCsvTransactions } from '../src/utils/csv';
+import { getTodayIso } from '../src/utils/date';
 
 describe('AppStore state engine, adaptive learning, CSV dedupe & layout persistence', () => {
   beforeEach(() => {
@@ -146,5 +148,70 @@ describe('AppStore state engine, adaptive learning, CSV dedupe & layout persiste
 
     store.deleteAccount(acc.id);
     expect(store.getState().netWorthAccounts).toHaveLength(0);
+  });
+
+  it('defaults selectedPeriod to the current calendar month on first launch and after clearAllData', () => {
+    const expectedMonth = getTodayIso().slice(0, 7);
+    const store = new AppStore();
+    expect(store.getUi().selectedPeriod).toBe(expectedMonth);
+    expect(store.getUi().budgetMonth).toBe(expectedMonth);
+
+    store.setSelectedPeriod('all');
+    expect(store.getUi().selectedPeriod).toBe('all');
+
+    store.clearAllData();
+    expect(store.getUi().selectedPeriod).toBe(expectedMonth);
+  });
+
+  it('customizes categories and emoticons, cascades renames to transactions/budgets/rules, and persists', () => {
+    const store = new AppStore();
+
+    // Default emoticon correlation
+    expect(formatCategoryWithEmoticon('Dining', store.getState().categories)).toBe('🍜 Dining');
+
+    // Add custom category with dropdown emoticon
+    const addRes = store.addCategory('Matcha & Tea', 'expense', '🍵');
+    expect(addRes.ok).toBe(true);
+    expect(formatCategoryWithEmoticon('Matcha & Tea', store.getState().categories)).toBe(
+      '🍵 Matcha & Tea'
+    );
+
+    // Update emoticon from dropdown
+    store.updateCategoryEmoticon('Dining', '🍣');
+    expect(formatCategoryWithEmoticon('Dining', store.getState().categories)).toBe('🍣 Dining');
+
+    // Seed transaction, budget cap, and keyword rule under "Matcha & Tea"
+    store.addTransaction({
+      date: '2026-12-01',
+      type: 'expense',
+      category: 'Matcha & Tea',
+      description: 'Ippodo Tea',
+      amount: 24.5,
+      account: 'Card',
+      notes: '',
+    });
+    store.setCategoryBudget('Matcha & Tea', 120);
+    store.setKeywordRule('ippodo', 'Matcha & Tea');
+
+    // Rename category -> must cascade to transactions, budgets, and keyword rules
+    const renameRes = store.renameCategory('Matcha & Tea', 'Tea House');
+    expect(renameRes.ok).toBe(true);
+    expect(store.getState().transactions[0]?.category).toBe('Tea House');
+    expect(store.getState().budgets['Tea House']).toBe(120);
+    expect(store.getState().budgets['Matcha & Tea']).toBeUndefined();
+    expect(store.getState().keywordRules['ippodo']).toBe('Tea House');
+
+    // Verify persistence across reload
+    const reloaded = new AppStore();
+    expect(formatCategoryWithEmoticon('Dining', reloaded.getState().categories)).toBe('🍣 Dining');
+    expect(formatCategoryWithEmoticon('Tea House', reloaded.getState().categories)).toBe(
+      '🍵 Tea House'
+    );
+
+    // Delete custom category -> reassigns transactions cleanly to Other
+    const delRes = reloaded.deleteCategory('Tea House');
+    expect(delRes.ok).toBe(true);
+    expect(reloaded.getState().transactions[0]?.category).toBe('Other');
+    expect(reloaded.getState().budgets['Tea House']).toBeUndefined();
   });
 });

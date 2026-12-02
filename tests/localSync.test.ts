@@ -10,9 +10,10 @@ import {
 } from '../src/sync/localSync';
 
 describe('Stage 1 Local Sync (AGB2 codes, JSON snapshots, deduplicated merge)', () => {
-  it('round-trips UTF-8 Japanese text and kaomoji cleanly via AGB2 Sync Code', () => {
+  it('round-trips UTF-8 Japanese text, kaomoji, and custom category emoticons cleanly via AGB2 Sync Code', () => {
     const sample = createSampleState();
     sample.transactions[0]!.notes = '墨絵テスト (ﾉ◕ヮ◕)ﾉ*:･ﾟ✧';
+    sample.categories.push({ name: 'Matcha', type: 'expense', emoticon: '🍵' });
 
     const code = encodeSyncCode(sample);
     expect(code.startsWith(SYNC_CODE_PREFIX)).toBe(true);
@@ -23,6 +24,7 @@ describe('Stage 1 Local Sync (AGB2 codes, JSON snapshots, deduplicated merge)', 
     expect(decoded.transactions[0]?.notes).toBe('墨絵テスト (ﾉ◕ヮ◕)ﾉ*:･ﾟ✧');
     expect(decoded.netWorthAccounts.length).toBe(sample.netWorthAccounts.length);
     expect(decoded.dashboardLayout).toEqual(sample.dashboardLayout);
+    expect(decoded.categories.find((c) => c.name === 'Matcha')?.emoticon).toBe('🍵');
   });
 
   it('rejects malformed AGB2 tokens cleanly', () => {

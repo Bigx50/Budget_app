@@ -8,7 +8,7 @@ import { AppStore } from './state/store';
 import { FirebaseSyncEngine } from './sync/firebaseSync';
 import type { AppTab } from './types';
 import { getAvailableMonths } from './utils/calculations';
-import { formatMonthLabel } from './utils/date';
+import { formatMonthLabel, getTodayIso } from './utils/date';
 import { escapeHtml } from './utils/dom';
 import { renderBudgetsView } from './views/budgetsView';
 import { renderCsvRulesView } from './views/csvRulesView';
@@ -220,16 +220,20 @@ function bootstrap(): void {
       ui.activeTab === 'csv';
     periodWrap.style.display = showPeriod ? '' : 'none';
 
-    // Update period dropdown options dynamically from transaction history
-    const months = getAvailableMonths(state.transactions);
+    // Update period dropdown: newest months first (always including current month), All Months LAST
+    const currentMonth = getTodayIso().slice(0, 7);
+    const months = Array.from(
+      new Set([currentMonth, ...getAvailableMonths(state.transactions)])
+    ).sort((a, b) => b.localeCompare(a));
+
     periodSelect.innerHTML = [
+      ...months.map((m) => {
+        const suffix = m === currentMonth ? ' • Current' : '';
+        return `<option value="${escapeHtml(m)}" ${
+          ui.selectedPeriod === m ? 'selected' : ''
+        }>${escapeHtml(formatMonthLabel(m, true))}${suffix} (${escapeHtml(m)})</option>`;
+      }),
       `<option value="all" ${ui.selectedPeriod === 'all' ? 'selected' : ''}>All Months</option>`,
-      ...months.map(
-        (m) =>
-          `<option value="${escapeHtml(m)}" ${ui.selectedPeriod === m ? 'selected' : ''}>${escapeHtml(
-            formatMonthLabel(m, true)
-          )} (${escapeHtml(m)})</option>`
-      ),
     ].join('');
 
     // Update sidebar sync status indicator

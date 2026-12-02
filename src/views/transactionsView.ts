@@ -1,9 +1,11 @@
+import { formatCategoryWithEmoticon } from '../constants';
 import type { AppStore } from '../state/store';
 import type { Transaction } from '../types';
 import { computeFilteredTotals, filterTransactionsByPeriod } from '../utils/calculations';
 import { formatCurrency } from '../utils/currency';
 import { formatShortDate } from '../utils/date';
 import { escapeHtml, openConfirmModal, showToast } from '../utils/dom';
+import { openCategoryManagerModal } from './categoryManagerModal';
 import { openTransactionModal } from './transactionModal';
 
 type SortOption = 'newest' | 'oldest' | 'highest' | 'lowest';
@@ -143,7 +145,7 @@ function renderLedgerRowsAndTotals(host: HTMLElement, store: AppStore): void {
                     </td>
                     <td>
                       <span class="badge ${isInc ? 'badge--pine' : 'badge--neutral'}">${escapeHtml(
-                        tx.category
+                        formatCategoryWithEmoticon(tx.category, state.categories)
                       )}</span>
                     </td>
                     <td class="tone-muted">${escapeHtml(tx.account)}</td>
@@ -201,7 +203,7 @@ function renderLedgerRowsAndTotals(host: HTMLElement, store: AppStore): void {
               ${tx.notes ? `<div class="ledger-notes">${escapeHtml(tx.notes)}</div>` : ''}
               <div class="mobile-tx-card__bottom">
                 <span class="badge ${isInc ? 'badge--pine' : 'badge--neutral'}">${escapeHtml(
-                  tx.category
+                  formatCategoryWithEmoticon(tx.category, state.categories)
                 )}</span>
                 <div class="row-actions">
                   <button
@@ -298,7 +300,7 @@ export function renderTransactionsView(container: HTMLElement, store: AppStore):
                   (c) =>
                     `<option value="${escapeHtml(c)}" ${
                       filterState.category === c ? 'selected' : ''
-                    }>${escapeHtml(c)}</option>`
+                    }>${escapeHtml(formatCategoryWithEmoticon(c, state.categories))}</option>`
                 )
                 .join('')}
             </select>
@@ -314,7 +316,10 @@ export function renderTransactionsView(container: HTMLElement, store: AppStore):
             </select>
           </div>
 
-          <button type="button" class="btn btn--primary" id="btn-ledger-new">+ Add Entry</button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn--secondary" id="btn-ledger-categories">Categories &amp; Icons</button>
+            <button type="button" class="btn btn--primary" id="btn-ledger-new">+ Add Entry</button>
+          </div>
         </div>
       </div>
 
@@ -347,6 +352,10 @@ export function renderTransactionsView(container: HTMLElement, store: AppStore):
   container.querySelector<HTMLSelectElement>('#ledger-sort')?.addEventListener('change', (e) => {
     filterState.sort = (e.target as HTMLSelectElement).value as SortOption;
     renderLedgerRowsAndTotals(container, store);
+  });
+
+  container.querySelector('#btn-ledger-categories')?.addEventListener('click', () => {
+    openCategoryManagerModal(store);
   });
 
   container.querySelector('#btn-ledger-new')?.addEventListener('click', () => {

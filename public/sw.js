@@ -1,4 +1,4 @@
-const CACHE_NAME = 'antigravity-budget-v3';
+const CACHE_NAME = 'antigravity-budget-v4';
 const CORE_ASSETS = ['./', './index.html', './manifest.json', './icons/favicon.svg'];
 
 self.addEventListener('install', (event) => {

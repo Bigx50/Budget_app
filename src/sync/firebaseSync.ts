@@ -25,7 +25,11 @@ import {
   type Firestore,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { normalizeDashboardLayout, sanitizeAppState } from '../state/storage';
+import {
+  normalizeCategories,
+  normalizeDashboardLayout,
+  sanitizeAppState,
+} from '../state/storage';
 import type {
   AppState,
   FirebaseConfig,
@@ -145,6 +149,7 @@ export class FirebaseSyncEngine {
     budgets: Record<string, number>;
     keywordRules: Record<string, string>;
     dashboardLayout: AppState['dashboardLayout'];
+    categories: AppState['categories'];
     deletedIds: Record<string, string>;
     lastUpdated: string;
   } | null = null;
@@ -395,6 +400,7 @@ export class FirebaseSyncEngine {
       budgets: cloudMeta?.budgets ?? {},
       keywordRules: cloudMeta?.keywordRules ?? localState.keywordRules,
       dashboardLayout: cloudMeta?.dashboardLayout ?? localState.dashboardLayout,
+      categories: cloudMeta?.categories ?? localState.categories,
       deletedIds: cloudMeta?.deletedIds ?? {},
     });
 
@@ -422,6 +428,7 @@ export class FirebaseSyncEngine {
       mergedRules > 0 ||
       JSON.stringify(merged.budgets) !== JSON.stringify(cloudState.budgets) ||
       JSON.stringify(merged.dashboardLayout) !== JSON.stringify(cloudState.dashboardLayout) ||
+      JSON.stringify(merged.categories) !== JSON.stringify(cloudState.categories) ||
       JSON.stringify(merged.deletedIds ?? {}) !== JSON.stringify(cloudState.deletedIds ?? {});
 
     if (localHasDelta) {
@@ -444,6 +451,7 @@ export class FirebaseSyncEngine {
         budgets: fallback.budgets,
         keywordRules: fallback.keywordRules,
         dashboardLayout: fallback.dashboardLayout,
+        categories: fallback.categories,
         deletedIds: fallback.deletedIds ?? {},
         lastUpdated: fallback.lastUpdated,
       };
@@ -456,6 +464,7 @@ export class FirebaseSyncEngine {
         budgets: meta.budgets,
         keywordRules: meta.keywordRules,
         dashboardLayout: meta.dashboardLayout,
+        categories: meta.categories,
         deletedIds: meta.deletedIds,
       });
 
@@ -525,6 +534,7 @@ export class FirebaseSyncEngine {
             budgets: (data.budgets as Record<string, number>) ?? {},
             keywordRules: (data.keywordRules as Record<string, string>) ?? {},
             dashboardLayout: normalizeDashboardLayout(data.dashboardLayout),
+            categories: normalizeCategories(data.categories),
             deletedIds: (data.deletedIds as Record<string, string>) ?? {},
             lastUpdated:
               typeof data.lastUpdated === 'string'
@@ -590,6 +600,7 @@ export class FirebaseSyncEngine {
         budgets: state.budgets,
         keywordRules: state.keywordRules,
         dashboardLayout: state.dashboardLayout,
+        categories: state.categories,
         deletedIds: state.deletedIds ?? {},
         lastUpdated: state.lastUpdated,
       },
@@ -656,6 +667,7 @@ export class FirebaseSyncEngine {
       budgets: state.budgets,
       keywordRules: state.keywordRules,
       dashboardLayout: state.dashboardLayout,
+      categories: state.categories,
       deletedIds: state.deletedIds ?? {},
       lastUpdated: state.lastUpdated,
     });
