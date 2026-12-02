@@ -233,6 +233,41 @@ export class AppStore {
     this.notify();
   }
 
+  private pendingLedgerFilter: {
+    category?: string;
+    type?: 'all' | 'expense' | 'income';
+    search?: string;
+  } | null = null;
+
+  /**
+   * Navigates directly to Transactions Ledger pre-filtered by category, type, or merchant search
+   * (Monarch-style click-to-drill-down from Overview Category Breakdown, Recurring Bills, or Budgets).
+   */
+  public openLedgerFiltered(
+    filter: { category?: string; type?: 'all' | 'expense' | 'income'; search?: string },
+    period?: string
+  ): void {
+    this.pendingLedgerFilter = { ...filter };
+    if (period) {
+      this.ui.selectedPeriod = period;
+      if (period !== 'all') {
+        this.ui.budgetMonth = period;
+      }
+    }
+    this.ui.activeTab = 'transactions';
+    this.notify();
+  }
+
+  public consumePendingLedgerFilter(): {
+    category?: string;
+    type?: 'all' | 'expense' | 'income';
+    search?: string;
+  } | null {
+    const next = this.pendingLedgerFilter;
+    this.pendingLedgerFilter = null;
+    return next;
+  }
+
   public setPatternMode(mode: PatternMode): void {
     if (this.ui.patternMode === mode) return;
     this.ui.patternMode = mode;

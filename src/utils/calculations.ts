@@ -1,7 +1,15 @@
 import { CHECKING_SUBTYPES, RETIREMENT_SUBTYPES, SAVINGS_SUBTYPES } from '../constants';
 import type { NetWorthAccount, Transaction } from '../types';
 import { fromCents, roundMoney, sumMoney, toCents } from './currency';
-import { getMonthKey, getWeekdayIndex, WEEKDAY_FULL_NAMES, WEEKDAY_LABELS } from './date';
+import {
+  formatMonthLabel,
+  getMonthKey,
+  getTodayIso,
+  getWeekdayIndex,
+  WEEKDAY_FULL_NAMES,
+  WEEKDAY_LABELS,
+} from './date';
+import { extractMerchantKeyword } from './keywords';
 
 export interface PeriodSummary {
   totalIncome: number;
@@ -527,6 +535,181 @@ export function formatExpenseOfIncomeDisplay(summary: PeriodSummary): string {
     return `${multiple}× income`;
   }
   return `${summary.expenseOfIncomePct.toFixed(1)}% of income`;
+}
+
+export interface MonthOverMonthComparison {
+  prevMonthKey: string;
+  prevMonthShort: string;
+  incomeDeltaPct: number | null;
+  expenseDeltaPct: number | null;
+  netDeltaAmount: number;
+}
+
+export interface MonthPaceInfo {
+  isCurrentMonth: boolean;
+  dayOfMonth: number;
+  daysInMonth: number;
+  daysRemaining: number;
+  pacePct: number;
+}
+
+export interface RecurringExpenseItem {
+  merchantKey: string;
+  label: string;
+  category: string;
+  averageAmount: number;
+  monthCount: number;
+  lastDate: string;
+}
+
+/**
+ * Returns the previous calendar month key (e.g., "2026-01" -> "2025-12").
+ */
+export function getPreviousMonthKey(monthKey: string): string | null {
+  const m = /^(\d{4})-(\d{2})$/.exec(monthKey.trim());
+  if (!m) return null;
+  let year = Number(m[1]);
+  let month = Number(m[2]) - 1;
+  if (month < 1) {
+    month = 12;
+    year -= 1;
+  }
+  return `${year}-${String(month).padStart(2, '0')}`;
+}
+
+/**
+ * Compares the selected month's income, expenses, and net cash flow against the immediately
+ * preceding calendar month (Monarch-style MoM delta badges).
+ */
+export function computeMonthOverMonthComparison(
+  allTransactions: readonly Transaction[],
+  selectedPeriod: string
+): MonthOverMonthComparison | null {
+  if (selectedPeriod === 'all') return null;
+  const prevMonthKey = getPreviousMonthKey(selectedPeriod);
+  if (!prevMonthKey) return null;
+
+  const prevTx = filterTransactionsByPeriod(allTransactions, prevMonthKey);
+  if (prevTx.length === 0) return null;
+
+  const currSummary = computePeriodSummary(filterTransactionsByPeriod(allTransactions, selectedPeriod));
+  const prevSummary = computePeriodSummary(prevTx);
+
+  const pctDelta = (curr: number, prev: number): number | null => {
+    if (prev <= 0) return null;
+    const raw = ((curr - prev) / prev) * 100;
+    const rounded = Number(raw.toFixed(1));
+    return Object.is(rounded, -0) ? 0 : rounded;
+  };
+
+  return {
+    prevMonthKey,
+    prevMonthShort: formatMonthLabel(prevMonthKey, true).split(' ')[0] ?? prevMonthKey,
+    incomeDeltaPct: pctDelta(currSummary.totalIncome, prevSummary.totalIncome),
+    expenseDeltaPct: pctDelta(currSummary.totalExpenses, prevSummary.totalExpenses),
+    netDeltaAmount: fromCents(toCents(currSummary.netCashFlow) - toCents(prevSummary.netCashFlow)),
+  };
+}
+
+/**
+ * Computes day-of-month pacing metrics (Copilot-style "Today" pacing tick & Simplifi-style
+ * remaining daily safe spend) for a given YYYY-MM month key.
+ */
+export function computeMonthPaceInfo(monthKey: string, todayIso = getTodayIso()): MonthPaceInfo {
+  const m = /^(\d{4})-(\d{2})$/.exec(monthKey.trim());
+  if (!m) {
+    return { isCurrentMonth: false, dayOfMonth: 1, daysInMonth: 30, daysRemaining: 30, pacePct: 0 };
+  }
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const currentMonthKey = todayIso.slice(0, 7);
+  const isCurrentMonth = monthKey === currentMonthKey;
+  const dayOfMonth = isCurrentMonth
+    ? Math.min(daysInMonth, Math.max(1, Number(todayIso.slice(8, 10)) || 1))
+    : daysInMonth;
+  const daysRemaining = isCurrentMonth ? Math.max(1, daysInMonth - dayOfMonth + 1) : 0;
+  const pacePct = Number(((dayOfMonth / daysInMonth) * 100).toFixed(1));
+
+  return {
+    isCurrentMonth,
+    dayOfMonth,
+    daysInMonth,
+    daysRemaining,
+    pacePct,
+  };
+}
+
+/**
+ * Automatically detects recurring monthly bills and subscriptions across the ledger
+ * (merchants appearing in >= 2 distinct months with consistent billing amounts within ±20%).
+ */
+export function detectRecurringExpenses(
+  allTransactions: readonly Transaction[]
+): { items: RecurringExpenseItem[]; estimatedMonthlyTotal: number } {
+  const groups = new Map<
+    string,
+    { label: string; category: string; months: Set<string>; amounts: number[]; lastDate: string }
+  >();
+
+  for (const tx of allTransactions) {
+    if (tx.type !== 'expense') continue;
+    const key =
+      extractMerchantKeyword(tx.description) ??
+      tx.description.trim().toLowerCase().replace(/\s+/g, ' ');
+    if (!key || key.length < 2) continue;
+
+    const mk = getMonthKey(tx.date);
+    const existing = groups.get(key);
+    if (!existing) {
+      groups.set(key, {
+        label: tx.description.trim(),
+        category: tx.category,
+        months: new Set([mk]),
+        amounts: [Math.abs(tx.amount)],
+        lastDate: tx.date,
+      });
+    } else {
+      existing.months.add(mk);
+      existing.amounts.push(Math.abs(tx.amount));
+      if (tx.date > existing.lastDate) {
+        existing.lastDate = tx.date;
+        existing.label = tx.description.trim();
+        existing.category = tx.category;
+      }
+    }
+  }
+
+  const items: RecurringExpenseItem[] = [];
+  for (const [merchantKey, g] of groups.entries()) {
+    if (g.months.size < 2) continue;
+    // Skip very frequent variable merchants (e.g., 12 coffee runs across 2 months)
+    if (g.amounts.length > g.months.size * 2) continue;
+
+    const sorted = [...g.amounts].sort((a, b) => a - b);
+    const median = sorted[Math.floor(sorted.length / 2)]!;
+    if (median <= 0) continue;
+
+    const consistent = sorted.every((amt) => Math.abs(amt - median) <= Math.max(2, median * 0.2));
+    if (!consistent) continue;
+
+    const avgCents = Math.round(
+      g.amounts.reduce((acc, a) => acc + toCents(a), 0) / g.amounts.length
+    );
+
+    items.push({
+      merchantKey,
+      label: g.label,
+      category: g.category,
+      averageAmount: fromCents(avgCents),
+      monthCount: g.months.size,
+      lastDate: g.lastDate,
+    });
+  }
+
+  items.sort((a, b) => b.averageAmount - a.averageAmount);
+  const estimatedMonthlyTotal = sumMoney(items.map((i) => i.averageAmount));
+  return { items, estimatedMonthlyTotal };
 }
 
 export function computeFilteredTotals(transactions: readonly Transaction[]): {

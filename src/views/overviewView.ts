@@ -11,10 +11,12 @@ import type { DashboardSectionConfig, DashboardSectionId, PatternMode } from '..
 import {
   computeCategoryBreakdown,
   computeMonthlyCashFlowSeries,
+  computeMonthOverMonthComparison,
   computeNetWorthSummary,
   computePeriodSummary,
   computeSmartInsights,
   computeSpendingPatterns,
+  detectRecurringExpenses,
   filterTransactionsByPeriod,
   formatExpenseOfIncomeDisplay,
   formatSavingsRateDisplay,
@@ -139,6 +141,43 @@ function renderInsightsSection(store: AppStore): string {
         <div class="insight-card__detail">${escapeHtml(insights.budgetHealth.detail)}</div>
       </div>
     </div>
+    ${(() => {
+      const recurring = detectRecurringExpenses(state.transactions);
+      if (recurring.items.length === 0) return '';
+      const topItems = recurring.items.slice(0, 6);
+      return `
+        <div class="recurring-strip" aria-label="Detected Recurring Bills and Subscriptions">
+          <div class="recurring-strip__head">
+            <div>
+              <span class="insight-card__eyebrow">Detected Recurring &amp; Subscriptions</span>
+              <span class="recurring-strip__total money">${formatCurrency(
+                recurring.estimatedMonthlyTotal
+              )}/mo</span>
+            </div>
+            <span class="card-subtitle">${recurring.items.length} recurring ${
+              recurring.items.length === 1 ? 'charge' : 'charges'
+            } auto-detected across months • Click any to inspect</span>
+          </div>
+          <div class="recurring-strip__chips">
+            ${topItems
+              .map(
+                (item) => `
+              <button
+                type="button"
+                class="recurring-chip"
+                data-drill-search="${escapeHtml(item.merchantKey)}"
+                title="View all ${escapeHtml(item.label)} transactions across months"
+              >
+                <span class="recurring-chip__name">${escapeHtml(item.label)}</span>
+                <strong class="money tone-vermilion">${formatCurrency(item.averageAmount)}/mo</strong>
+              </button>
+            `
+              )
+              .join('')}
+          </div>
+        </div>
+      `;
+    })()}
   `;
 }
 
@@ -156,7 +195,12 @@ function renderChartsSection(store: AppStore): string {
       ? breakdown
           .map(
             (item, idx) => `
-          <div class="legend-row">
+          <button
+            type="button"
+            class="legend-row legend-row--clickable"
+            data-drill-category="${escapeHtml(item.category)}"
+            title="Click to inspect ${escapeHtml(item.category)} transactions"
+          >
             <div class="legend-left">
               <span class="legend-swatch" style="background:${
                 SUMIE_CHART_COLORS[idx % SUMIE_CHART_COLORS.length]
@@ -167,9 +211,9 @@ function renderChartsSection(store: AppStore): string {
             </div>
             <div class="legend-right">
               <strong class="money">${formatCurrency(item.amount)}</strong>
-              <span class="legend-pct tabular">${item.sharePct.toFixed(1)}%</span>
+              <span class="legend-pct tabular">${item.sharePct.toFixed(1)}% →</span>
             </div>
-          </div>
+          </button>
         `
           )
           .join('')
@@ -571,6 +615,32 @@ export function renderOverviewView(container: HTMLElement, store: AppStore): voi
       </div>
 
       <!-- Always-Pinned Top KPI Row -->
+      ${(() => {
+        const mom = computeMonthOverMonthComparison(state.transactions, ui.selectedPeriod);
+        const renderPctPill = (
+          pct: number | null,
+          prevShort: string,
+          invertGood: boolean
+        ): string => {
+          if (pct === null) return '';
+          const arrow = pct > 0 ? '↑' : pct < 0 ? '↓' : '→';
+          const isGood = invertGood ? pct <= 0 : pct >= 0;
+          const cls =
+            pct === 0 ? 'badge--neutral' : isGood ? 'badge--pine' : 'badge--vermilion';
+          return `<span class="badge ${cls} mom-pill tabular">${arrow} ${Math.abs(pct).toFixed(
+            1
+          )}% vs ${escapeHtml(prevShort)}</span>`;
+        };
+        const netMomPill =
+          mom && mom.netDeltaAmount !== 0
+            ? `<span class="badge ${
+                mom.netDeltaAmount > 0 ? 'badge--pine' : 'badge--vermilion'
+              } mom-pill tabular">${mom.netDeltaAmount > 0 ? '↑' : '↓'} ${formatCurrency(
+                Math.abs(mom.netDeltaAmount)
+              )} vs ${escapeHtml(mom.prevMonthShort)}</span>`
+            : '';
+
+        return `
       <div class="kpi-grid" aria-label="Key Financial Metrics">
         <article class="kpi-card">
           <div class="kpi-card__top">
@@ -580,12 +650,15 @@ export function renderOverviewView(container: HTMLElement, store: AppStore): voi
           <div class="kpi-value money ${netTone}">${formatCurrency(summary.netCashFlow, {
             signed: summary.netCashFlow !== 0,
           })}</div>
-          <div class="kpi-sub">Total Income minus Total Expenses</div>
+          <div class="kpi-sub">
+            ${netMomPill || 'Total Income minus Total Expenses'}
+          </div>
         </article>
 
         <article class="kpi-card">
           <div class="kpi-card__top">
             <span class="kpi-label">Total Income</span>
+            ${mom ? renderPctPill(mom.incomeDeltaPct, mom.prevMonthShort, false) : ''}
           </div>
           <div class="kpi-value money tone-pine">${formatCurrency(summary.totalIncome)}</div>
           <div class="kpi-sub">
@@ -601,6 +674,7 @@ export function renderOverviewView(container: HTMLElement, store: AppStore): voi
         <article class="kpi-card">
           <div class="kpi-card__top">
             <span class="kpi-label">Total Expenses</span>
+            ${mom ? renderPctPill(mom.expenseDeltaPct, mom.prevMonthShort, true) : ''}
           </div>
           <div class="kpi-value money tone-vermilion">${formatCurrency(summary.totalExpenses)}</div>
           <div class="kpi-sub">${summary.expenseCount} ${
@@ -627,7 +701,8 @@ export function renderOverviewView(container: HTMLElement, store: AppStore): voi
                 : 'Zero-guarded until income logged'
           }</div>
         </article>
-      </div>
+      </div>`;
+      })()}
 
       ${ui.isCustomizingLayout ? renderCustomizerPanel(state.dashboardLayout) : ''}
 
@@ -655,6 +730,26 @@ export function renderOverviewView(container: HTMLElement, store: AppStore): voi
     el.addEventListener('click', () => {
       const tab = el.dataset.gotoTab as Parameters<AppStore['setActiveTab']>[0];
       if (tab) store.setActiveTab(tab);
+    });
+  });
+
+  container.querySelectorAll<HTMLElement>('[data-drill-category]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (store.getUi().isCustomizingLayout) return;
+      const cat = btn.dataset.drillCategory;
+      if (cat) {
+        store.openLedgerFiltered({ category: cat, type: 'expense', search: '' });
+      }
+    });
+  });
+
+  container.querySelectorAll<HTMLElement>('[data-drill-search]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (store.getUi().isCustomizingLayout) return;
+      const needle = btn.dataset.drillSearch;
+      if (needle) {
+        store.openLedgerFiltered({ category: 'all', type: 'expense', search: needle }, 'all');
+      }
     });
   });
 

@@ -1,6 +1,6 @@
-import { formatCategoryWithEmoticon } from '../constants';
+import { formatCategoryWithEmoticon, getCategoriesByType } from '../constants';
 import type { AppStore } from '../state/store';
-import type { Transaction } from '../types';
+import type { CategoryDefinition, Transaction } from '../types';
 import { computeFilteredTotals, filterTransactionsByPeriod } from '../utils/calculations';
 import { looksLikeDepositDescription } from '../utils/csv';
 import { formatCurrency } from '../utils/currency';
@@ -17,6 +17,22 @@ const filterState = {
   category: 'all',
   sort: 'newest' as SortOption,
 };
+
+function buildInlineCategoryOptions(
+  tx: Transaction,
+  categories: readonly CategoryDefinition[]
+): string {
+  const byType = getCategoriesByType(categories, tx.type).map((c) => c.name);
+  const list = byType.includes(tx.category) ? byType : [tx.category, ...byType];
+  return list
+    .map(
+      (name) =>
+        `<option value="${escapeHtml(name)}" ${name === tx.category ? 'selected' : ''}>${escapeHtml(
+          formatCategoryWithEmoticon(name, categories)
+        )}</option>`
+    )
+    .join('');
+}
 
 function applyLedgerFilters(transactions: readonly Transaction[]): Transaction[] {
   const query = filterState.search.trim().toLowerCase();
@@ -54,15 +70,26 @@ function renderLedgerRowsAndTotals(host: HTMLElement, store: AppStore): void {
   const periodTx = filterTransactionsByPeriod(state.transactions, ui.selectedPeriod);
   const filtered = applyLedgerFilters(periodTx);
   const totals = computeFilteredTotals(filtered);
+  const hasActiveFilter =
+    filterState.search.trim().length > 0 ||
+    filterState.type !== 'all' ||
+    filterState.category !== 'all';
 
   const totalsEl = host.querySelector<HTMLElement>('#ledger-filtered-totals');
   const resultsEl = host.querySelector<HTMLElement>('#ledger-results-region');
 
   if (totalsEl) {
     totalsEl.innerHTML = `
-      <span>
-        Showing <strong>${filtered.length}</strong> of ${periodTx.length} ${
-          periodTx.length === 1 ? 'transaction' : 'transactions'
+      <span style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <span>
+          Showing <strong>${filtered.length}</strong> of ${periodTx.length} ${
+            periodTx.length === 1 ? 'transaction' : 'transactions'
+          }
+        </span>
+        ${
+          hasActiveFilter
+            ? `<button type="button" class="btn btn--ghost btn--sm" id="btn-reset-active-filters" style="min-height:26px;padding:2px 8px;font-size:0.75rem;">✕ Clear Filter</button>`
+            : ''
         }
       </span>
       <div class="filtered-totals__metrics">
@@ -74,6 +101,12 @@ function renderLedgerRowsAndTotals(host: HTMLElement, store: AppStore): void {
         )}</strong></span>
       </div>
     `;
+    totalsEl.querySelector('#btn-reset-active-filters')?.addEventListener('click', () => {
+      filterState.search = '';
+      filterState.type = 'all';
+      filterState.category = 'all';
+      renderTransactionsView(host, store);
+    });
   }
 
   if (!resultsEl) return;
@@ -145,9 +178,14 @@ function renderLedgerRowsAndTotals(host: HTMLElement, store: AppStore): void {
                       ${tx.notes ? `<div class="ledger-notes">${escapeHtml(tx.notes)}</div>` : ''}
                     </td>
                     <td>
-                      <span class="badge ${isInc ? 'badge--pine' : 'badge--neutral'}">${escapeHtml(
-                        formatCategoryWithEmoticon(tx.category, state.categories)
-                      )}</span>
+                      <select
+                        class="inline-cat-select ${isInc ? 'inline-cat-select--pine' : ''}"
+                        data-inline-cat="${escapeHtml(tx.id)}"
+                        aria-label="Category for ${escapeHtml(tx.description)}"
+                        title="Click to recategorize immediately (teaches Adaptive Rules)"
+                      >
+                        ${buildInlineCategoryOptions(tx, state.categories)}
+                      </select>
                     </td>
                     <td class="tone-muted">${escapeHtml(tx.account)}</td>
                     <td class="is-right money ${isInc ? 'tone-pine' : 'tone-vermilion'}">
@@ -210,9 +248,13 @@ function renderLedgerRowsAndTotals(host: HTMLElement, store: AppStore): void {
               </div>
               ${tx.notes ? `<div class="ledger-notes">${escapeHtml(tx.notes)}</div>` : ''}
               <div class="mobile-tx-card__bottom">
-                <span class="badge ${isInc ? 'badge--pine' : 'badge--neutral'}">${escapeHtml(
-                  formatCategoryWithEmoticon(tx.category, state.categories)
-                )}</span>
+                <select
+                  class="inline-cat-select ${isInc ? 'inline-cat-select--pine' : ''}"
+                  data-inline-cat="${escapeHtml(tx.id)}"
+                  aria-label="Category for ${escapeHtml(tx.description)}"
+                >
+                  ${buildInlineCategoryOptions(tx, state.categories)}
+                </select>
                 <div class="row-actions">
                   <button
                     type="button"
@@ -240,6 +282,33 @@ function renderLedgerRowsAndTotals(host: HTMLElement, store: AppStore): void {
   `;
 
   resultsEl.innerHTML = `${desktopTableHtml}${mobileCardsHtml}`;
+
+  resultsEl.querySelectorAll<HTMLSelectElement>('[data-inline-cat]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      const id = sel.dataset.inlineCat;
+      const nextCat = sel.value;
+      if (!id || !nextCat) return;
+      const tx = store.getState().transactions.find((t) => t.id === id);
+      if (!tx || tx.category === nextCat) return;
+      const { learnedKeyword } = store.updateTransaction(id, {
+        date: tx.date,
+        type: tx.type,
+        category: nextCat,
+        description: tx.description,
+        amount: tx.amount,
+        account: tx.account,
+        notes: tx.notes,
+      });
+      const label = formatCategoryWithEmoticon(nextCat, store.getState().categories);
+      showToast(
+        learnedKeyword
+          ? `Moved to ${label} • Learned rule "${learnedKeyword}" (ﾉ◕ヮ◕)ﾉ*:･ﾟ✧`
+          : `Moved to ${label}`,
+        'success',
+        2600
+      );
+    });
+  });
 
   resultsEl.querySelectorAll<HTMLElement>('[data-flip-id]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -382,6 +451,13 @@ function openAuditDepositsModal(store: AppStore): void {
 }
 
 export function renderTransactionsView(container: HTMLElement, store: AppStore): void {
+  const pendingFilter = store.consumePendingLedgerFilter();
+  if (pendingFilter) {
+    if (pendingFilter.category !== undefined) filterState.category = pendingFilter.category;
+    if (pendingFilter.type !== undefined) filterState.type = pendingFilter.type;
+    if (pendingFilter.search !== undefined) filterState.search = pendingFilter.search;
+  }
+
   const state = store.getState();
   const ui = store.getUi();
   const periodTx = filterTransactionsByPeriod(state.transactions, ui.selectedPeriod);

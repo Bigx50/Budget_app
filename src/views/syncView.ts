@@ -292,7 +292,7 @@ export function renderSyncView(
 
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
             <div>
-              <strong style="font-size:0.86rem;">App Build v2.10 (PWA)</strong>
+              <strong style="font-size:0.86rem;">App Build v3.0 (PWA)</strong>
               <p class="card-subtitle">Force-refresh offline cache on iPhone/Android without losing your data</p>
             </div>
             <button type="button" class="btn btn--secondary btn--sm" id="btn-force-pwa-refresh">

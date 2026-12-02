@@ -4,12 +4,16 @@ import {
   computeBudgetStats,
   computeCreditUtilization,
   computeMonthlyCashFlowSeries,
+  computeMonthOverMonthComparison,
+  computeMonthPaceInfo,
   computeNetWorthSummary,
   computePeriodSummary,
   computeSmartInsights,
   computeSpendingPatterns,
+  detectRecurringExpenses,
   formatExpenseOfIncomeDisplay,
   formatSavingsRateDisplay,
+  getPreviousMonthKey,
 } from '../src/utils/calculations';
 
 describe('financial calculations & zero-denominator guards', () => {
@@ -419,5 +423,37 @@ describe('financial calculations & zero-denominator guards', () => {
       incomeCount: 1,
       expenseCount: 1,
     });
+  });
+
+  it('computes Month-over-Month deltas, month pace, and auto-detects recurring bills accurately', () => {
+    expect(getPreviousMonthKey('2026-01')).toBe('2025-12');
+    expect(getPreviousMonthKey('2026-12')).toBe('2026-11');
+
+    const pace = computeMonthPaceInfo('2026-12', '2026-12-15');
+    expect(pace.isCurrentMonth).toBe(true);
+    expect(pace.dayOfMonth).toBe(15);
+    expect(pace.daysInMonth).toBe(31);
+    expect(pace.daysRemaining).toBe(17);
+    expect(pace.pacePct).toBe(48.4);
+
+    const txs: Transaction[] = [
+      { id: '1', date: '2026-11-01', type: 'income', category: 'Salary', description: 'Payroll', amount: 4000, account: 'Checking', notes: '' },
+      { id: '2', date: '2026-11-02', type: 'expense', category: 'Housing', description: 'Cedar Grove Rent', amount: 1650, account: 'Checking', notes: '' },
+      { id: '3', date: '2026-11-10', type: 'expense', category: 'Subscriptions', description: 'Netflix Plan', amount: 17.99, account: 'Card', notes: '' },
+      { id: '4', date: '2026-11-12', type: 'expense', category: 'Shopping', description: 'One-Time Laptop', amount: 1200, account: 'Card', notes: '' },
+      { id: '5', date: '2026-12-01', type: 'income', category: 'Salary', description: 'Payroll', amount: 4400, account: 'Checking', notes: '' },
+      { id: '6', date: '2026-12-02', type: 'expense', category: 'Housing', description: 'Cedar Grove Rent', amount: 1650, account: 'Checking', notes: '' },
+      { id: '7', date: '2026-12-10', type: 'expense', category: 'Subscriptions', description: 'Netflix Plan', amount: 17.99, account: 'Card', notes: '' },
+    ];
+
+    const mom = computeMonthOverMonthComparison(txs, '2026-12');
+    expect(mom).not.toBeNull();
+    expect(mom?.prevMonthShort).toBe('Nov');
+    expect(mom?.incomeDeltaPct).toBe(10); // +10% income
+    expect(mom?.expenseDeltaPct).toBeLessThan(0); // expenses dropped vs Nov
+
+    const rec = detectRecurringExpenses(txs);
+    expect(rec.items.map((i) => i.label)).toEqual(['Cedar Grove Rent', 'Netflix Plan']);
+    expect(rec.estimatedMonthlyTotal).toBe(1667.99);
   });
 });

@@ -2,6 +2,7 @@ import { formatCategoryWithEmoticon, getCategoriesByType } from '../constants';
 import type { AppStore } from '../state/store';
 import {
   computeBudgetStats,
+  computeMonthPaceInfo,
   filterTransactionsByPeriod,
   getAvailableMonths,
 } from '../utils/calculations';
@@ -22,6 +23,11 @@ export function renderBudgetsView(container: HTMLElement, store: AppStore): void
   const monthTx = filterTransactionsByPeriod(state.transactions, ui.budgetMonth);
   const expenseCategoryNames = getCategoriesByType(state.categories, 'expense').map((c) => c.name);
   const stats = computeBudgetStats(monthTx, state.budgets, expenseCategoryNames);
+  const pace = computeMonthPaceInfo(ui.budgetMonth);
+  const dailySafeSpend =
+    pace.isCurrentMonth && stats.totalRemaining > 0 && pace.daysRemaining > 0
+      ? stats.totalRemaining / pace.daysRemaining
+      : null;
 
   let overallKaomoji = '(・_・;)';
   let overallBadgeClass = 'badge--neutral';
@@ -67,6 +73,13 @@ export function renderBudgetsView(container: HTMLElement, store: AppStore): void
           <span class="badge ${overallBadgeClass}">
             ${escapeHtml(overallLabel)} <span class="kaomoji">${escapeHtml(overallKaomoji)}</span>
           </span>
+          ${
+            pace.isCurrentMonth
+              ? `<span class="badge badge--indigo tabular" title="Vertical tick on each bar marks today's ideal spending pace">
+                   Today: Day ${pace.dayOfMonth}/${pace.daysInMonth} (${pace.pacePct.toFixed(0)}% pace)
+                 </span>`
+              : ''
+          }
         </div>
 
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
@@ -119,7 +132,13 @@ export function renderBudgetsView(container: HTMLElement, store: AppStore): void
             signed: stats.totalRemaining < 0,
           })}</div>
           <div class="kpi-sub">${
-            stats.totalRemaining >= 0 ? 'Headroom left this month' : 'Over aggregate monthly limit'
+            dailySafeSpend !== null
+              ? `<strong class="money tone-pine">${formatCurrency(dailySafeSpend)}/day</strong> safe across ${pace.daysRemaining} ${
+                  pace.daysRemaining === 1 ? 'day' : 'days'
+                } left`
+              : stats.totalRemaining >= 0
+                ? 'Headroom left this month'
+                : 'Over aggregate monthly limit'
           }</div>
         </article>
 
@@ -159,6 +178,14 @@ export function renderBudgetsView(container: HTMLElement, store: AppStore): void
                     )} over</span>`;
 
             const inputId = `cap-${row.category.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+            const paceMarkerHtml =
+              pace.isCurrentMonth && row.limit > 0
+                ? `<div
+                     class="progress-pace-marker"
+                     style="left:${Math.min(98, Math.max(2, pace.pacePct))}%"
+                     title="Today: Day ${pace.dayOfMonth} of ${pace.daysInMonth} (${pace.pacePct.toFixed(0)}% ideal pace)"
+                   ></div>`
+                : '';
 
             return `
               <article class="budget-card">
@@ -187,8 +214,9 @@ export function renderBudgetsView(container: HTMLElement, store: AppStore): void
                   </div>
                 </div>
 
-                <div class="progress-track" aria-hidden="true">
+                <div class="progress-track progress-track--paced" aria-hidden="true">
                   <div class="progress-fill ${fillClass}" style="width:${barWidth}%"></div>
+                  ${paceMarkerHtml}
                 </div>
 
                 <div class="budget-card__metrics">
@@ -205,6 +233,17 @@ export function renderBudgetsView(container: HTMLElement, store: AppStore): void
                     }
                   </span>
                 </div>
+                ${
+                  row.spent > 0
+                    ? `<div style="display:flex;justify-content:flex-end;margin-top:4px;">
+                         <button
+                           type="button"
+                           class="budget-drill-link"
+                           data-budget-drill="${escapeHtml(row.category)}"
+                         >View transactions →</button>
+                       </div>`
+                    : ''
+                }
               </article>
             `;
           })
@@ -215,6 +254,15 @@ export function renderBudgetsView(container: HTMLElement, store: AppStore): void
 
   container.querySelector('#btn-budgets-categories')?.addEventListener('click', () => {
     openCategoryManagerModal(store);
+  });
+
+  container.querySelectorAll<HTMLElement>('[data-budget-drill]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cat = btn.dataset.budgetDrill;
+      if (cat) {
+        store.openLedgerFiltered({ category: cat, type: 'expense', search: '' }, ui.budgetMonth);
+      }
+    });
   });
 
   container
